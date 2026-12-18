@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Layers, RotateCw, Search } from 'lucide-react'
 import { useAce } from '../context/AceContext'
 import { CitationChip } from '../components/CitationChip'
@@ -47,6 +47,8 @@ export function LearnPage() {
   const [liveConcept, setLiveConcept] = useState(null)
   const [loadingExplain, setLoadingExplain] = useState(false)
   const [learnError, setLearnError] = useState('')
+  const explainCacheRef = useRef({})
+  const activeExplainReqRef = useRef('')
 
   const concept =
     mode === 'live'
@@ -84,6 +86,16 @@ export function LearnPage() {
 
   const loadLiveExplanation = async (targetConcept, nextMode = explainMode, nextLevel = explainLevel) => {
     if (mode !== 'live' || !activeSessionId) return
+    const key = `${activeSessionId}::${String(targetConcept).trim().toLowerCase()}::${nextMode}::${nextLevel}`
+    const cached = explainCacheRef.current[key]
+    if (cached) {
+      setLiveConcept(cached)
+      setSelectedOption(null)
+      setLearnError('')
+      return
+    }
+    if (activeExplainReqRef.current === key) return
+    activeExplainReqRef.current = key
     setLoadingExplain(true)
     setLearnError('')
     try {
@@ -93,6 +105,7 @@ export function LearnPage() {
         mode: nextMode,
         level: nextLevel,
       })
+      explainCacheRef.current[key] = res
       setLiveConcept(res)
       if (res.sourcesCatalog) {
         setSourcesCatalog((prev) => ({ ...prev, ...res.sourcesCatalog }))
@@ -101,6 +114,9 @@ export function LearnPage() {
     } catch (err) {
       setLearnError(err?.message || 'Could not load concept explanation.')
     } finally {
+      if (activeExplainReqRef.current === key) {
+        activeExplainReqRef.current = ''
+      }
       setLoadingExplain(false)
     }
   }
@@ -112,8 +128,12 @@ export function LearnPage() {
     if (mode !== 'live' || !activeSessionId) return
     setFlashcardsLoaded(false)
     setNotesLoaded(false)
-    const defaultTopic =
-      session.topicPrompt?.split(/[,\n.]/)[0]?.trim() || session.subject || 'Core concept'
+    const rawFirstLine = session.topicPrompt?.split(/[,\n.]/)[0]?.trim() || ''
+    const cleanedTopic = rawFirstLine.replace(
+      /^(?:i\s+(?:want|need|would like)\s+to\s+(?:learn|study|understand|master|revise|prepare(?:\s+for)?)|(?:teach|help)\s+me(?:\s+(?:learn|understand|with))?|(?:explain|summarize|research|cover|learn|study|prepare(?:\s+for)?)\s+(?:about\s+)?)\s*/i,
+      ''
+    ).trim()
+    const defaultTopic = cleanedTopic || session.subject || 'Core concept'
     loadLiveExplanation(defaultTopic, explainMode, explainLevel)
   }, [mode, activeSessionId]) // eslint-disable-line react-hooks/exhaustive-deps
 

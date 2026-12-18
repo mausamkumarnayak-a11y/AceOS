@@ -14,9 +14,9 @@ from ..models import (
     VivaSession,
 )
 from .ai_client import AIClientError, ask_ai_json
+from .content_pipeline import extract_study_content
 from .research.events import append_audit_log
-from .retrieval import KeywordRetriever, RetrievalFilters, tokenize_keywords, verify_citation_against_db
-from .topic_guide import ensure_topic_guide_chunks
+from .retrieval import tokenize_keywords, verify_citation_against_db
 
 
 def _generate_viva_questions(
@@ -28,15 +28,15 @@ def _generate_viva_questions(
     count: int,
     settings: Settings,
 ) -> list[dict]:
-    ensure_topic_guide_chunks(db, session, settings)
-    retriever = KeywordRetriever()
-    hits = retriever.retrieve(
+    bundle = extract_study_content(
         db,
+        session,
         topic or session.subject,
-        RetrievalFilters(session_id=session.id),
+        settings,
         top_k=max(6, count * 2),
         allow_broad=True,
     )
+    hits = bundle.source_content
     latest_report = (
         db.query(ResearchReport)
         .filter(ResearchReport.session_id == session.id)
@@ -83,7 +83,8 @@ def _generate_viva_questions(
         )
         needed = count - len(questions)
         sys_prompt = (
-            "Generate non-repeating oral viva exam questions strictly from <evidence>. "
+            "Generate non-repeating oral viva exam questions testing subject concepts, definitions, and reasoning strictly from <evidence>. "
+            "Never ask about authors, creators, channels, or document metadata. "
             f"Difficulty: {difficulty}. "
             "Return JSON: {questions: [{topic, question, modelAnswer, expectedKeywords: [strings], chunk_id}]}. "
             "Only cite chunk_ids from <evidence>."

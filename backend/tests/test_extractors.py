@@ -381,25 +381,21 @@ def test_youtube_url_oembed_and_transcript_fallback(monkeypatch, tmp_path: Path)
     )
     assert "Python Full Course for Beginners" in res_full.title
     assert res_full.extraction_status == "completed"
-    assert "CodeWithHarry" in res_full.segments[0].text
+    assert "CodeWithHarry" not in res_full.segments[0].text
     assert "Variables, data types" in res_full.segments[0].text
 
-    # 2. Without transcript (fallback to oEmbed metadata, never failing with HTTP 429)
+    # 2. Without transcript -> must fail clearly instead of pretending metadata is content
     monkeypatch.setattr(
         url_mod,
         "_fetch_youtube_transcript_text",
         lambda video_id, max_chars=25000: ("", None),
     )
-    res_partial = extract_url(
-        "https://www.youtube.com/watch?v=UrsmFxElp5k",
-        settings,
-        http_client=client,
-    )
-    assert "Python Full Course for Beginners" in res_partial.title
-    assert res_partial.extraction_status == "partial"
-    assert res_partial.extraction_note is not None
-    assert "captions" in res_partial.extraction_note.lower() or "transcript" in res_partial.extraction_note.lower()
-    assert "CodeWithHarry" in res_partial.segments[0].text
+    with pytest.raises(ExtractionError, match="transcript/captions are unavailable"):
+        extract_url(
+            "https://www.youtube.com/watch?v=UrsmFxElp5k",
+            settings,
+            http_client=client,
+        )
 
 
 def test_chunker_preserves_metadata_order_and_question_marks():

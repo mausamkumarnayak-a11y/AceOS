@@ -197,9 +197,10 @@ export function AceProvider({ children }) {
   useEffect(() => {
     let active = true
     if (mode === 'live' && activeSessionId) {
-      api
-        .getSession(activeSessionId)
-        .then((sess) => {
+      const sessionReq = api.getSession(activeSessionId)
+      const runReq = activeRunId ? api.getRun(activeRunId).catch(() => null) : Promise.resolve(null)
+      Promise.all([sessionReq, runReq])
+        .then(([sess, r]) => {
           if (!active) return
           setSession({
             id: sess.id,
@@ -221,27 +222,21 @@ export function AceProvider({ children }) {
               extractionNote: d.extraction_note,
             })),
           })
-          if (activeRunId) {
-            api
-              .getRun(activeRunId)
-              .then((r) => {
-                if (!active) return
-                setTraceRun(normalizeRunPayload(r))
-                if (r.status === 'completed' && r.report_id) {
-                  api
-                    .getReport(activeRunId)
-                    .then((rep) => {
-                      if (!active || !rep) return
-                      setReport(rep)
-                      if (rep.sourcesCatalog) setSourcesCatalog(rep.sourcesCatalog)
-                      if (Array.isArray(rep.flaggedClaimIds)) {
-                        setFlaggedClaims(rep.flaggedClaimIds)
-                      }
-                    })
-                    .catch(() => {})
-                }
-              })
-              .catch(() => {})
+          if (r) {
+            setTraceRun(normalizeRunPayload(r))
+            if (r.status === 'completed' && r.report_id && activeRunId) {
+              api
+                .getReport(activeRunId)
+                .then((rep) => {
+                  if (!active || !rep) return
+                  setReport(rep)
+                  if (rep.sourcesCatalog) setSourcesCatalog(rep.sourcesCatalog)
+                  if (Array.isArray(rep.flaggedClaimIds)) {
+                    setFlaggedClaims(rep.flaggedClaimIds)
+                  }
+                })
+                .catch(() => {})
+            }
           }
         })
         .catch(() => {

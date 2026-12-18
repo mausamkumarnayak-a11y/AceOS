@@ -25,14 +25,32 @@ class ChunkItem:
     content: str
 
 
+_BOILERPLATE_LINE_RE = re.compile(
+    r"^(?:"
+    r"copyright\s*(?:©|\(c\))?.*|"
+    r"all rights reserved\.?|"
+    r"isbn[-\s:]*[0-9xX-]+.*|"
+    r"(?:about the author|author bio)\s*:.*|"
+    r"(?:follow|subscribe|like and share)\s+(?:us|me|for more).*|"
+    r"printed in .+"
+    r")$",
+    re.IGNORECASE,
+)
+
+
 def clean_text(raw: str) -> str:
-    """Normalize whitespace, line breaks, and strip control characters."""
+    """Normalize whitespace, line breaks, and strip control/boilerplate lines."""
     if not raw:
         return ""
     text = raw.replace("(cid:10)", "\n").replace("(cid:13)", "\n")
     text = text.replace("\x00", "").replace("\r\n", "\n").replace("\r", "\n")
     # Collapse spaces/tabs per line while keeping paragraph breaks
-    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.split("\n")]
+    lines = []
+    for ln in text.split("\n"):
+        norm = re.sub(r"[ \t]+", " ", ln).strip()
+        if norm and _BOILERPLATE_LINE_RE.match(norm):
+            continue
+        lines.append(norm)
     cleaned = "\n".join(lines)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()

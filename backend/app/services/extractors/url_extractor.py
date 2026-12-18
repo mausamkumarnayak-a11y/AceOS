@@ -100,9 +100,22 @@ def _extract_readable_html(html_text: str) -> tuple[str | None, str]:
     title_tag = soup.find("title")
     page_title = title_tag.get_text(" ", strip=True) if title_tag else None
 
-    for tag_name in ("script", "style", "noscript", "svg", "nav", "footer", "aside"):
+    for tag_name in ("script", "style", "noscript", "svg", "nav", "footer", "aside", "form", "iframe"):
         for tag in soup.find_all(tag_name):
             tag.decompose()
+
+    for selector in (
+        "[role='banner']",
+        "[role='navigation']",
+        "[aria-label*='cookie' i]",
+        "[class*='cookie' i]",
+        "[id*='cookie' i]",
+        "[class*='consent' i]",
+        "[class*='advert' i]",
+        "[class*='promo' i]",
+    ):
+        for noisy in soup.select(selector):
+            noisy.decompose()
 
     main_container = soup.find("main") or soup.find("article") or soup.body or soup
     blocks: list[str] = []
@@ -223,27 +236,16 @@ def _extract_youtube_url(
 
         transcript_text, lang_code = _fetch_youtube_transcript_text(video_id)
 
-        if transcript_text:
-            header = f"YouTube Video: {title or video_id}"
-            if author:
-                header += f" by {author}"
-            full_text = f"{header}\nSource URL: {raw_url.strip()}\n\nTranscript:\n{transcript_text}"
-            note = f"YouTube transcript extracted ({lang_code or 'captions'})."
-            status = "completed"
-        elif title:
-            full_text = (
-                f"YouTube Video: {title}\n"
-                + (f"Channel: {author}\n" if author else "")
-                + f"Source URL: {raw_url.strip()}\n"
-                + f"Study topic derived from video title '{title}'. Captions were unavailable for direct download."
-            )
-            note = "YouTube captions unavailable; extracted video title & metadata."
-            status = "partial"
-        else:
+        if not transcript_text:
             raise ExtractionError(
-                "Could not extract transcript or metadata from this YouTube video.",
+                "YouTube video transcript/captions are unavailable for this video, so its spoken content could not be accessed.",
                 status_code=422,
             )
+
+        topic_heading = title or f"YouTube Video ({video_id})"
+        full_text = f"Topic: {topic_heading}\n\nTranscript:\n{transcript_text}"
+        note = f"YouTube transcript extracted ({lang_code or 'captions'})."
+        status = "completed"
 
         return ExtractionResult(
             segments=[
@@ -262,6 +264,30 @@ def _extract_youtube_url(
     finally:
         if owns_client:
             client.close()
+
+
+def _check_robots_txt(target_url: str, client: httpx.Client) -> None:
+    """Respect robots.txt Disallow rules for User-agent: * when robots.txt is reachable."""
+    from urllib.robotparser import RobotFileParser
+
+    parsed = urlparse(target_url)
+    robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
+    try:
+        resp = client.get(robots_url, timeout=2.0)
+        if resp.status_code != 200 or not resp.text:
+            return
+        rp = RobotFileParser()
+        rp.parse(resp.text.splitlines())
+        if not rp.can_fetch("*", target_url):
+            raise ExtractionError(
+                "This webpage blocks automated access via robots.txt.",
+                status_code=422,
+            )
+    except ExtractionError:
+        raise
+    except Exception:
+        # Non-fatal if robots.txt is unreachable or absent
+        return
 
 
 def extract_url(
@@ -289,6 +315,7 @@ def extract_url(
     )
 
     try:
+        _check_robots_txt(current_url, client)
         response_text: str | None = None
         content_type = ""
         final_url = current_url
