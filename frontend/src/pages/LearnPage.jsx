@@ -509,7 +509,7 @@ export function LearnPage() {
       {activeTab === 'concept' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Left column */}
-          <div className="lg:col-span-7 space-y-5">
+          <div className="lg:col-span-7 min-w-0 space-y-5">
             {/* Explanation mode & level controls */}
             {mode === 'live' && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface px-4 py-3">
@@ -604,17 +604,17 @@ export function LearnPage() {
                 {(concept.applications || []).map((app) => (
                   <div
                     key={app.id}
-                    className="flex flex-col justify-between rounded-xl bg-surface-2 p-4 border border-border/60 space-y-3"
+                    className="min-w-0 flex flex-col justify-between rounded-xl bg-surface-2 p-4 border border-border/60 space-y-3"
                   >
-                    <div>
-                      <h3 className="text-sm font-semibold text-text">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold text-text break-words">
                         {app.title}
                       </h3>
-                      <p className="mt-1 text-xs text-text-muted leading-relaxed">
+                      <p className="mt-1 text-xs text-text-muted leading-relaxed break-words">
                         {app.description}
                       </p>
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       {app.sourceIds?.length > 0 ? (
                         <CitationChip
                           label={app.sourceLabel}
@@ -624,8 +624,8 @@ export function LearnPage() {
                           tone="success"
                         />
                       ) : (
-                        <span className="inline-flex items-center rounded-full bg-neutral-tint px-2.5 py-0.5 text-xs font-medium text-neutral-text">
-                          {app.sourceLabel}
+                        <span className="inline-flex max-w-full items-center rounded-full bg-neutral-tint px-2.5 py-0.5 text-xs font-medium text-neutral-text">
+                          <span className="truncate">{app.sourceLabel}</span>
                         </span>
                       )}
                     </div>

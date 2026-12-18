@@ -30,10 +30,10 @@ export function CitationChip({
           supportsCount: sourceIds.length || supportsCount,
         })
       }
-      className={`inline-flex items-center min-h-[28px] px-2.5 py-0.5 rounded-full text-xs font-medium transition cursor-pointer ${toneClasses} ${className}`}
-      title="View supporting sources"
+      className={`inline-flex max-w-full items-center min-h-[28px] px-2.5 py-0.5 rounded-full text-xs font-medium transition cursor-pointer ${toneClasses} ${className}`}
+      title={typeof label === 'string' ? `View supporting sources: ${label}` : 'View supporting sources'}
     >
-      {label}
+      <span className="truncate">{label}</span>
     </button>
   )
 }
