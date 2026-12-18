@@ -1,0 +1,295 @@
+// API client for AceOS backend with automatic device UUID, SSE streaming, and clean error parsing.
+
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+const DEFAULT_TIMEOUT_MS = 30000
+const LONG_TIMEOUT_MS = 120000
+
+export function getDeviceId() {
+  const KEY = 'aceos_device_uuid'
+  let id = localStorage.getItem(KEY)
+  if (!id) {
+    id =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `dev-${Date.now()}-${Math.random().toString(16).slice(2)}`
+    localStorage.setItem(KEY, id)
+  }
+  return id
+}
+
+async function request(path, options = {}) {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: externalSignal, ...fetchOptions } = options
+  const headers = {
+    'X-Device-Id': getDeviceId(),
+    ...(fetchOptions.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+    ...(fetchOptions.headers || {}),
+  }
+
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = timeoutMs > 0
+    ? setTimeout(() => {
+        timedOut = true
+        controller.abort()
+      }, timeoutMs)
+    : null
+
+  const onExternalAbort = () => controller.abort()
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort()
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+
+  let res
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...fetchOptions,
+      headers,
+      signal: controller.signal,
+    })
+  } catch (err) {
+    if (timer) clearTimeout(timer)
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+    if (timedOut) {
+      const timeoutErr = new Error('Request timed out. Please try again.')
+      timeoutErr.status = 408
+      throw timeoutErr
+    }
+    throw err
+  }
+
+  if (timer) clearTimeout(timer)
+  if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`
+    try {
+      const text = await res.text()
+      if (text) {
+        try {
+          const parsed = JSON.parse(text)
+          message = parsed.detail || parsed.message || text
+        } catch {
+          message = text
+        }
+      }
+    } catch {
+      // ignore read errors
+    }
+    const err = new Error(message)
+    err.status = res.status
+    throw err
+  }
+
+  if (res.status === 204) return null
+  return res.json()
+}
+
+export async function streamRunEvents(
+  runId,
+  { afterSeq = 0, onEvent, onError, onClose, signal } = {}
+) {
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/runs/${runId}/events?after_seq=${encodeURIComponent(afterSeq)}`,
+      {
+        method: 'GET',
+        headers: {
+          'X-Device-Id': getDeviceId(),
+          Accept: 'text/event-stream',
+        },
+        signal,
+      }
+    )
+
+    if (!res.ok || !res.body) {
+      let message = `SSE stream failed (${res.status})`
+      try {
+        const text = await res.text()
+        if (text) {
+          const parsed = JSON.parse(text)
+          message = parsed.detail || parsed.message || message
+        }
+      } catch {
+        // ignore parse errors
+      }
+      const err = new Error(message)
+      err.status = res.status
+      throw err
+    }
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder('utf-8')
+    let buffer = ''
+
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+
+      buffer += decoder.decode(value, { stream: true })
+      const blocks = buffer.split(/\r?\n\r?\n/)
+      buffer = blocks.pop() || ''
+
+      for (const block of blocks) {
+        const lines = block.split(/\r?\n/)
+        let dataLine = ''
+        for (const line of lines) {
+          if (line.startsWith(':')) continue
+          if (line.startsWith('data:')) {
+            dataLine += line.slice(5).trim()
+          }
+        }
+        if (dataLine) {
+          try {
+            const parsed = JSON.parse(dataLine)
+            onEvent?.(parsed)
+          } catch {
+            // ignore malformed keepalive
+          }
+        }
+      }
+    }
+    onClose?.()
+  } catch (err) {
+    if (err?.name === 'AbortError') return
+    onError?.(err)
+  }
+}
+
+export const api = {
+  health: () => request('/health'),
+  getSample: () => request('/api/sample'),
+
+  // Sessions & Sources (Phase 2B)
+  createSession: (payload) =>
+    request('/api/sessions', { method: 'POST', body: JSON.stringify(payload) }),
+  getSession: (sessionId) => request(`/api/sessions/${sessionId}`),
+  updateSession: (sessionId, payload) =>
+    request(`/api/sessions/${sessionId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  uploadFiles: (sessionId, formData) =>
+    request(`/api/sessions/${sessionId}/upload`, {
+      method: 'POST',
+      body: formData,
+      timeoutMs: LONG_TIMEOUT_MS,
+    }),
+  addUrl: (sessionId, payload) =>
+    request(`/api/sessions/${sessionId}/urls`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: LONG_TIMEOUT_MS,
+    }),
+  listSources: (sessionId) => request(`/api/sessions/${sessionId}/sources`),
+  deleteSource: (sessionId, documentId) =>
+    request(`/api/sessions/${sessionId}/sources/${documentId}`, { method: 'DELETE' }),
+  getSource: (sourceId) => request(`/api/sources/${sourceId}`),
+  getDocumentChunks: (documentId) => request(`/api/documents/${documentId}/chunks`),
+
+  // Research Runs, HITL, Report & Follow-ups (Phase 3)
+  startRun: (sessionId, payload = {}) =>
+    request(`/api/sessions/${sessionId}/runs`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: LONG_TIMEOUT_MS,
+    }),
+  getRun: (runId) => request(`/api/runs/${runId}`),
+  updatePlan: (runId, plan) =>
+    request(`/api/runs/${runId}/plan`, { method: 'PUT', body: JSON.stringify({ plan }) }),
+  answerQuestion: (runId, answer) =>
+    request(`/api/runs/${runId}/answer`, { method: 'POST', body: JSON.stringify(answer) }),
+  approveAction: (runId, decision) =>
+    request(`/api/runs/${runId}/approve`, { method: 'POST', body: JSON.stringify(decision) }),
+  stopRun: (runId) => request(`/api/runs/${runId}/stop`, { method: 'POST' }),
+  getReport: (runId) => request(`/api/runs/${runId}/report`),
+  flagClaim: (runId, payload) =>
+    request(`/api/runs/${runId}/citations/flag`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  askFollowup: (sessionId, question, runId = null) =>
+    request(`/api/sessions/${sessionId}/followup`, {
+      method: 'POST',
+      body: JSON.stringify({ question, run_id: runId }),
+      timeoutMs: LONG_TIMEOUT_MS,
+    }),
+
+  // Learn, Flashcards, Quizzes, Notes (Phase 4)
+  explainConcept: (payload) =>
+    request('/api/learn/explain', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: LONG_TIMEOUT_MS,
+    }),
+  checkConcept: (payload) =>
+    request('/api/learn/check', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: LONG_TIMEOUT_MS,
+    }),
+  listFlashcards: (sessionId) => request(`/api/sessions/${sessionId}/flashcards`),
+  generateFlashcards: (sessionId, payload = {}) =>
+    request(`/api/sessions/${sessionId}/flashcards/generate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: LONG_TIMEOUT_MS,
+    }),
+  updateFlashcard: (cardId, status) =>
+    request(`/api/flashcards/${cardId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  generateQuizzes: (sessionId, payload = {}) =>
+    request(`/api/sessions/${sessionId}/quizzes/generate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: LONG_TIMEOUT_MS,
+    }),
+  listNotes: (sessionId) => request(`/api/sessions/${sessionId}/notes`),
+  generateNotes: (sessionId, payload = {}) =>
+    request(`/api/sessions/${sessionId}/notes/generate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: LONG_TIMEOUT_MS,
+    }),
+  createNote: (sessionId, payload) =>
+    request(`/api/sessions/${sessionId}/notes`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateNote: (noteId, payload) =>
+    request(`/api/notes/${noteId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteNote: (noteId) => request(`/api/notes/${noteId}`, { method: 'DELETE' }),
+
+  // Study Plan (Phase 4)
+  getStudyPlan: (sessionId) => request(`/api/sessions/${sessionId}/plan`),
+  regeneratePlan: (sessionId, payload) =>
+    request(`/api/sessions/${sessionId}/plan`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  togglePlanTask: (taskId, payload) =>
+    request(`/api/plan/tasks/${taskId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
+  // Voice Viva (Phase 4)
+  getVivaQuestion: (payload) =>
+    request('/api/viva/question', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: LONG_TIMEOUT_MS,
+    }),
+  evaluateViva: (payload) =>
+    request('/api/viva/evaluate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: LONG_TIMEOUT_MS,
+    }),
+  getVivaSession: (vivaSessionId) => request(`/api/viva/${vivaSessionId}`),
+  endVivaSession: (vivaSessionId) =>
+    request(`/api/viva/${vivaSessionId}/end`, { method: 'POST' }),
+
+  // Progress Analytics (Phase 4)
+  getProgress: (sessionId, period = '4w') =>
+    request(`/api/progress/${sessionId}?period=${encodeURIComponent(period)}`),
+}

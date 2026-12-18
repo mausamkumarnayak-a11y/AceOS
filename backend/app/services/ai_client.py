@@ -1,0 +1,188 @@
+"""NVIDIA Nemotron OpenAI-compatible client wrapper for structured JSON outputs."""
+
+import json
+import re
+from typing import Any
+
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AuthenticationError,
+    BadRequestError,
+    OpenAI,
+    RateLimitError,
+)
+
+from ..config import Settings, get_settings
+
+
+class AIClientError(Exception):
+    """Sanitized AI client error safe to surface as structured error metadata."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _strip_think_and_fences(raw_text: str) -> str:
+    """Remove optional <think> blocks and markdown code fences before JSON parsing."""
+    cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
+    fence_match = re.search(r"```(?:json)?\s*(.*?)```", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+    return cleaned
+
+
+def _parse_json_object(raw_text: str) -> dict[str, Any]:
+    """Parse strict JSON object from model output, raising ValueError if invalid."""
+    cleaned = _strip_think_and_fences(raw_text)
+    parsed = json.loads(cleaned)
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected a top-level JSON object.")
+    return parsed
+
+
+def _build_client(settings: Settings) -> OpenAI:
+    if not settings.nvidia_api_key:
+        raise AIClientError(
+            code="missing_credentials",
+            message="NVIDIA_API_KEY is not configured. Sample mode remains available without an API key.",
+        )
+    return OpenAI(
+        base_url=settings.nvidia_base_url,
+        api_key=settings.nvidia_api_key,
+        timeout=settings.ai_timeout_seconds,
+    )
+
+
+def _request_completion(
+    client: OpenAI,
+    settings: Settings,
+    system_prompt: str,
+    user_prompt: str,
+    use_json_format: bool,
+) -> str:
+    """Call chat.completions.create and return message.content string."""
+    kwargs: dict[str, Any] = {
+        "model": settings.nemotron_model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": settings.ai_temperature,
+        "max_tokens": settings.ai_max_tokens,
+        "timeout": settings.ai_timeout_seconds,
+    }
+    if use_json_format:
+        kwargs["response_format"] = {"type": "json_object"}
+
+    try:
+        response = client.chat.completions.create(**kwargs)
+    except BadRequestError as exc:
+        # Some NVIDIA-hosted models do not accept response_format={"type": "json_object"}.
+        if use_json_format:
+            kwargs.pop("response_format", None)
+            response = client.chat.completions.create(**kwargs)
+        else:
+            raise AIClientError("bad_request", f"Model rejected request (status {exc.status_code}).") from exc
+
+    if not response.choices:
+        raise AIClientError("empty_response", "AI provider returned no completion choices.")
+
+    content = response.choices[0].message.content
+    if not content or not isinstance(content, str):
+        raise AIClientError("empty_response", "AI provider returned empty message content.")
+    return content
+
+
+def ask_ai_json(
+    system_prompt: str,
+    user_prompt: str,
+    settings: Settings | None = None,
+    client: OpenAI | None = None,
+) -> dict[str, Any]:
+    """
+    Query NVIDIA Nemotron via the OpenAI-compatible API and return a parsed JSON dict.
+
+    Capability & fallback behavior:
+    - Does not assume native tool/function calling or unverified chat_template_kwargs.
+    - Uses response_format={"type": "json_object"} only when AI_USE_JSON_RESPONSE_FORMAT=true,
+      and falls back automatically if the selected model rejects response_format.
+    - Performs one controlled retry if the first response is malformed JSON.
+    - Converts credential, rate-limit, timeout, and connection failures into sanitized AIClientError.
+    """
+    cfg = settings or get_settings()
+    openai_client = client or _build_client(cfg)
+
+    json_instruction = (
+        f"{system_prompt.strip()}\n\n"
+        "Respond with a single valid JSON object only. Do not wrap in prose."
+    )
+
+    try:
+        raw_first = _request_completion(
+            openai_client,
+            cfg,
+            json_instruction,
+            user_prompt,
+            use_json_format=cfg.ai_use_json_response_format,
+        )
+    except AIClientError:
+        raise
+    except AuthenticationError as exc:
+        raise AIClientError(
+            "invalid_credentials",
+            "NVIDIA API authentication failed. Verify NVIDIA_API_KEY in backend environment variables.",
+        ) from exc
+    except RateLimitError as exc:
+        raise AIClientError(
+            "rate_limited",
+            "NVIDIA API rate limit reached. Please retry shortly.",
+        ) from exc
+    except APITimeoutError as exc:
+        raise AIClientError(
+            "timeout",
+            "NVIDIA API request timed out.",
+        ) from exc
+    except APIConnectionError as exc:
+        raise AIClientError(
+            "connection_error",
+            "Unable to reach NVIDIA API endpoint.",
+        ) from exc
+    except APIStatusError as exc:
+        raise AIClientError(
+            "provider_error",
+            f"NVIDIA API returned an error (HTTP {exc.status_code}).",
+        ) from exc
+
+    try:
+        return _parse_json_object(raw_first)
+    except (ValueError, json.JSONDecodeError):
+        # One controlled retry asking the model to repair/re-emit valid JSON
+        retry_prompt = (
+            f"Original request:\n{user_prompt}\n\n"
+            "Your previous response was not valid JSON. Return ONLY a valid JSON object."
+        )
+        try:
+            raw_retry = _request_completion(
+                openai_client,
+                cfg,
+                json_instruction,
+                retry_prompt,
+                use_json_format=cfg.ai_use_json_response_format,
+            )
+            return _parse_json_object(raw_retry)
+        except AIClientError:
+            raise
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise AIClientError(
+                "malformed_json",
+                "AI response could not be parsed as valid JSON after one retry.",
+            ) from exc
+        except (AuthenticationError, RateLimitError, APITimeoutError, APIConnectionError, APIStatusError) as exc:
+            raise AIClientError(
+                "provider_error",
+                "AI provider error occurred during JSON repair retry.",
+            ) from exc
