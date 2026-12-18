@@ -212,3 +212,43 @@ def verify_citation_against_db(
         snippet=verified_snippet,
         score=1.0,
     )
+
+
+def verify_citations_batch(
+    db: Session,
+    session_id: str,
+    chunk_ids: list[str],
+) -> dict[str, RetrievedEvidence]:
+    """Verify multiple cited chunks in a single SQL IN query."""
+    unique_ids = [cid for cid in dict.fromkeys(chunk_ids) if cid]
+    if not unique_ids:
+        return {}
+
+    rows = (
+        db.query(DocumentChunk, Document)
+        .join(Document, DocumentChunk.document_id == Document.id)
+        .filter(
+            DocumentChunk.id.in_(unique_ids),
+            Document.session_id == session_id,
+        )
+        .all()
+    )
+    verified: dict[str, RetrievedEvidence] = {}
+    for chunk, doc in rows:
+        accessed_str = doc.accessed_at.strftime("%b %d, %Y") if doc.accessed_at else None
+        verified[chunk.id] = RetrievedEvidence(
+            document_id=doc.id,
+            chunk_id=chunk.id,
+            chunk_code=chunk.chunk_code,
+            source_title=doc.title,
+            source_kind=doc.kind,
+            page_number=chunk.page_number,
+            question_number=chunk.question_number,
+            marks=chunk.marks,
+            paper_year=doc.paper_year,
+            url=doc.url,
+            accessed_at=accessed_str,
+            snippet=chunk.content,
+            score=1.0,
+        )
+    return verified

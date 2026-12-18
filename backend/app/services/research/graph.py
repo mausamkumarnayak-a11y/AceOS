@@ -1,6 +1,7 @@
 """LangGraph StateGraph coordinator with SQLite/PostgreSQL checkpointing and HIL interrupts."""
 
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import sqlite3
 from typing import Any
@@ -26,6 +27,8 @@ from .verifier import run_verifier_agent
 
 def build_research_graph(db: Session, settings: Settings, checkpointer: BaseCheckpointSaver):
     """Compile the multi-agent research StateGraph with persistent checkpointing."""
+    NodeSessionLocal = sessionmaker(bind=db.get_bind(), autoflush=False, autocommit=False, expire_on_commit=False)
+    is_sqlite = db.get_bind().dialect.name == "sqlite"
 
     def planner_node(state: ResearchState) -> dict:
         return run_planner_agent(state, db, settings)
@@ -63,14 +66,38 @@ def build_research_graph(db: Session, settings: Settings, checkpointer: BaseChec
         if state.get("cancelled") or is_run_cancelled(db, state["run_id"]):
             return END
         if state.get("approval_status") == "approved":
-            return "doc_researcher"
+            return "parallel_research"
         return END
 
-    def doc_researcher_node(state: ResearchState) -> dict:
-        return run_doc_researcher_agent(state, db, settings)
+    def parallel_research_node(state: ResearchState) -> dict:
+        """Run independent DocumentResearcher and SyllabusAnalyzer concurrently on PostgreSQL."""
+        if is_sqlite:
+            doc_out = run_doc_researcher_agent(state, db, settings)
+            syl_out = run_syllabus_analyzer_agent(state, db, settings)
+            merged = dict(doc_out)
+            merged.update(syl_out)
+            return merged
 
-    def syllabus_analyzer_node(state: ResearchState) -> dict:
-        return run_syllabus_analyzer_agent(state, db, settings)
+        def _run_doc() -> dict:
+            with NodeSessionLocal() as node_db:
+                return run_doc_researcher_agent(state, node_db, settings)
+
+        def _run_syl() -> dict:
+            with NodeSessionLocal() as node_db:
+                return run_syllabus_analyzer_agent(state, node_db, settings)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_doc = pool.submit(_run_doc)
+            f_syl = pool.submit(_run_syl)
+            doc_out = f_doc.result()
+            syl_out = f_syl.result()
+
+        merged = dict(doc_out)
+        if syl_out.get("cancelled") or doc_out.get("cancelled"):
+            merged["cancelled"] = True
+        if "syllabus_analysis" in syl_out:
+            merged["syllabus_analysis"] = syl_out["syllabus_analysis"]
+        return merged
 
     def pattern_analyzer_node(state: ResearchState) -> dict:
         return run_pattern_analyzer_agent(state, db, settings)
@@ -94,8 +121,7 @@ def build_research_graph(db: Session, settings: Settings, checkpointer: BaseChec
     builder = StateGraph(ResearchState)
     builder.add_node("planner", planner_node)
     builder.add_node("human_approval", human_approval_node)
-    builder.add_node("doc_researcher", doc_researcher_node)
-    builder.add_node("syllabus_analyzer", syllabus_analyzer_node)
+    builder.add_node("parallel_research", parallel_research_node)
     builder.add_node("pattern_analyzer", pattern_analyzer_node)
     builder.add_node("predictor", predictor_node)
     builder.add_node("verifier", verifier_node)
@@ -106,15 +132,10 @@ def build_research_graph(db: Session, settings: Settings, checkpointer: BaseChec
     builder.add_conditional_edges(
         "human_approval",
         route_after_approval,
-        {"doc_researcher": "doc_researcher", END: END},
+        {"parallel_research": "parallel_research", END: END},
     )
     builder.add_conditional_edges(
-        "doc_researcher",
-        route_if_active("syllabus_analyzer"),
-        {"syllabus_analyzer": "syllabus_analyzer", END: END},
-    )
-    builder.add_conditional_edges(
-        "syllabus_analyzer",
+        "parallel_research",
         route_if_active("pattern_analyzer"),
         {"pattern_analyzer": "pattern_analyzer", END: END},
     )
@@ -163,6 +184,9 @@ def resolve_checkpoint_target(
     return ("sqlite", settings.langgraph_checkpoint_db)
 
 
+_POSTGRES_SETUP_DONE: set[str] = set()
+
+
 @contextmanager
 def _open_checkpointer(
     settings: Settings, checkpoint_db_path: str | None = None
@@ -170,7 +194,9 @@ def _open_checkpointer(
     backend_kind, target = resolve_checkpoint_target(settings, checkpoint_db_path)
     if backend_kind == "postgres":
         with PostgresSaver.from_conn_string(target) as saver:
-            saver.setup()
+            if target not in _POSTGRES_SETUP_DONE:
+                saver.setup()
+                _POSTGRES_SETUP_DONE.add(target)
             yield saver
         return
 

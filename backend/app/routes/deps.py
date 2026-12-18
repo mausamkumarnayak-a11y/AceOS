@@ -1,6 +1,7 @@
 """Shared session ownership validation and response serialization helpers."""
 
 from fastapi import Header, HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..models import Document, DocumentChunk, ResearchRun, StudySession
@@ -52,10 +53,17 @@ def get_owned_run(db: Session, run_id: str, device_id: str) -> ResearchRun:
     return run
 
 
-def serialize_document(db: Session, doc: Document) -> DocumentResponse:
+def serialize_document(
+    db: Session,
+    doc: Document,
+    *,
+    chunk_count: int | None = None,
+) -> DocumentResponse:
     """Convert Document ORM row to safe API response (omitting storage_ref)."""
-    chunk_count = (
-        db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).count()
+    resolved_count = (
+        chunk_count
+        if chunk_count is not None
+        else db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).count()
     )
     return DocumentResponse(
         id=doc.id,
@@ -71,7 +79,7 @@ def serialize_document(db: Session, doc: Document) -> DocumentResponse:
         file_size_bytes=doc.file_size_bytes,
         extraction_status=doc.extraction_status,
         extraction_note=doc.extraction_note,
-        chunk_count=chunk_count,
+        chunk_count=resolved_count,
         created_at=doc.created_at,
     )
 
@@ -97,6 +105,16 @@ def serialize_session(db: Session, session: StudySession) -> SessionResponse:
         .order_by(Document.created_at.asc())
         .all()
     )
+    doc_ids = [d.id for d in docs]
+    chunk_counts: dict[str, int] = {}
+    if doc_ids:
+        rows = (
+            db.query(DocumentChunk.document_id, func.count(DocumentChunk.id))
+            .filter(DocumentChunk.document_id.in_(doc_ids))
+            .group_by(DocumentChunk.document_id)
+            .all()
+        )
+        chunk_counts = {doc_id: int(cnt) for doc_id, cnt in rows}
     return SessionResponse(
         id=session.id,
         device_id=session.device_id,
@@ -107,7 +125,7 @@ def serialize_session(db: Session, session: StudySession) -> SessionResponse:
         topic_prompt=session.topic_prompt,
         language=session.language,
         selected_outputs=session.selected_outputs or [],
-        sources=[serialize_document(db, d) for d in docs],
+        sources=[serialize_document(db, d, chunk_count=chunk_counts.get(d.id, 0)) for d in docs],
         created_at=session.created_at,
         updated_at=session.updated_at,
     )

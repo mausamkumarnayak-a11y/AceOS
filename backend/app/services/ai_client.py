@@ -44,17 +44,28 @@ def _parse_json_object(raw_text: str) -> dict[str, Any]:
     return parsed
 
 
+_CLIENT_CACHE: dict[tuple[str, str, float], OpenAI] = {}
+
+
 def _build_client(settings: Settings) -> OpenAI:
     if not settings.nvidia_api_key:
         raise AIClientError(
             code="missing_credentials",
             message="NVIDIA_API_KEY is not configured. Sample mode remains available without an API key.",
         )
-    return OpenAI(
+    cache_key = (settings.nvidia_base_url, settings.nvidia_api_key, float(settings.ai_timeout_seconds))
+    cached = _CLIENT_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    if len(_CLIENT_CACHE) >= 8:
+        _CLIENT_CACHE.clear()
+    client = OpenAI(
         base_url=settings.nvidia_base_url,
         api_key=settings.nvidia_api_key,
         timeout=settings.ai_timeout_seconds,
     )
+    _CLIENT_CACHE[cache_key] = client
+    return client
 
 
 def _request_completion(
@@ -63,6 +74,7 @@ def _request_completion(
     system_prompt: str,
     user_prompt: str,
     use_json_format: bool,
+    max_tokens: int | None = None,
 ) -> str:
     """Call chat.completions.create and return message.content string."""
     kwargs: dict[str, Any] = {
@@ -72,7 +84,7 @@ def _request_completion(
             {"role": "user", "content": user_prompt},
         ],
         "temperature": settings.ai_temperature,
-        "max_tokens": settings.ai_max_tokens,
+        "max_tokens": max_tokens or settings.ai_max_tokens,
         "timeout": settings.ai_timeout_seconds,
     }
     if use_json_format:
@@ -102,6 +114,7 @@ def ask_ai_json(
     user_prompt: str,
     settings: Settings | None = None,
     client: OpenAI | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """
     Query NVIDIA Nemotron via the OpenAI-compatible API and return a parsed JSON dict.
@@ -128,6 +141,7 @@ def ask_ai_json(
             json_instruction,
             user_prompt,
             use_json_format=cfg.ai_use_json_response_format,
+            max_tokens=max_tokens,
         )
     except AIClientError:
         raise

@@ -3,6 +3,36 @@
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 const DEFAULT_TIMEOUT_MS = 30000
 const LONG_TIMEOUT_MS = 120000
+const READ_CACHE_TTL_MS = 15000
+
+const inflightGets = new Map()
+const readCache = new Map()
+
+function getCachedRead(key) {
+  const entry = readCache.get(key)
+  if (!entry) return null
+  if (Date.now() > entry.expiresAt) {
+    readCache.delete(key)
+    return null
+  }
+  return entry.data
+}
+
+function setCachedRead(key, data, ttlMs = READ_CACHE_TTL_MS) {
+  readCache.set(key, { data, expiresAt: Date.now() + ttlMs })
+}
+
+export function invalidateApiCache(prefix = '') {
+  if (!prefix) {
+    readCache.clear()
+    return
+  }
+  for (const key of readCache.keys()) {
+    if (key.includes(prefix)) {
+      readCache.delete(key)
+    }
+  }
+}
 
 export function getDeviceId() {
   const KEY = 'aceos_device_uuid'
@@ -18,71 +48,107 @@ export function getDeviceId() {
 }
 
 async function request(path, options = {}) {
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: externalSignal, ...fetchOptions } = options
-  const headers = {
-    'X-Device-Id': getDeviceId(),
-    ...(fetchOptions.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-    ...(fetchOptions.headers || {}),
+  const {
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    signal: externalSignal,
+    cacheTtlMs = 0,
+    ...fetchOptions
+  } = options
+  const method = (fetchOptions.method || 'GET').toUpperCase()
+  const cacheKey = `${method}:${path}`
+
+  if (method === 'GET' && !externalSignal) {
+    if (cacheTtlMs > 0) {
+      const cached = getCachedRead(cacheKey)
+      if (cached !== null) return cached
+    }
+    if (inflightGets.has(cacheKey)) {
+      return inflightGets.get(cacheKey)
+    }
   }
 
-  const controller = new AbortController()
-  let timedOut = false
-  const timer = timeoutMs > 0
-    ? setTimeout(() => {
-        timedOut = true
-        controller.abort()
-      }, timeoutMs)
-    : null
+  const exec = (async () => {
+    const headers = {
+      'X-Device-Id': getDeviceId(),
+      ...(fetchOptions.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(fetchOptions.headers || {}),
+    }
 
-  const onExternalAbort = () => controller.abort()
-  if (externalSignal) {
-    if (externalSignal.aborted) controller.abort()
-    else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
-  }
+    const controller = new AbortController()
+    let timedOut = false
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true
+            controller.abort()
+          }, timeoutMs)
+        : null
 
-  let res
-  try {
-    res = await fetch(`${API_BASE}${path}`, {
-      ...fetchOptions,
-      headers,
-      signal: controller.signal,
-    })
-  } catch (err) {
+    const onExternalAbort = () => controller.abort()
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort()
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+
+    let res
+    try {
+      res = await fetch(`${API_BASE}${path}`, {
+        ...fetchOptions,
+        headers,
+        signal: controller.signal,
+      })
+    } catch (err) {
+      if (timer) clearTimeout(timer)
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+      if (timedOut) {
+        const timeoutErr = new Error('Request timed out. Please try again.')
+        timeoutErr.status = 408
+        throw timeoutErr
+      }
+      throw err
+    }
+
     if (timer) clearTimeout(timer)
     if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
-    if (timedOut) {
-      const timeoutErr = new Error('Request timed out. Please try again.')
-      timeoutErr.status = 408
-      throw timeoutErr
-    }
-    throw err
-  }
 
-  if (timer) clearTimeout(timer)
-  if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
-
-  if (!res.ok) {
-    let message = `Request failed (${res.status})`
-    try {
-      const text = await res.text()
-      if (text) {
-        try {
-          const parsed = JSON.parse(text)
-          message = parsed.detail || parsed.message || text
-        } catch {
-          message = text
+    if (!res.ok) {
+      let message = `Request failed (${res.status})`
+      try {
+        const text = await res.text()
+        if (text) {
+          try {
+            const parsed = JSON.parse(text)
+            message = parsed.detail || parsed.message || message
+          } catch {
+            message = text
+          }
         }
+      } catch {
+        // ignore read errors
       }
-    } catch {
-      // ignore read errors
+      const err = new Error(message)
+      err.status = res.status
+      throw err
     }
-    const err = new Error(message)
-    err.status = res.status
-    throw err
-  }
 
-  if (res.status === 204) return null
-  return res.json()
+    const data = res.status === 204 ? null : await res.json()
+    if (method === 'GET' && cacheTtlMs > 0) {
+      setCachedRead(cacheKey, data, cacheTtlMs)
+    } else if (method !== 'GET') {
+      readCache.clear()
+    }
+    return data
+  })()
+
+  if (method === 'GET' && !externalSignal) {
+    inflightGets.set(cacheKey, exec)
+    try {
+      return await exec
+    } finally {
+      inflightGets.delete(cacheKey)
+    }
+  }
+  return exec
 }
 
 export async function streamRunEvents(
@@ -158,7 +224,7 @@ export async function streamRunEvents(
 
 export const api = {
   health: () => request('/health'),
-  getSample: () => request('/api/sample'),
+  getSample: () => request('/api/sample', { cacheTtlMs: 60000 }),
 
   // Sessions & Sources (Phase 2B)
   createSession: (payload) =>
@@ -199,7 +265,7 @@ export const api = {
   approveAction: (runId, decision) =>
     request(`/api/runs/${runId}/approve`, { method: 'POST', body: JSON.stringify(decision) }),
   stopRun: (runId) => request(`/api/runs/${runId}/stop`, { method: 'POST' }),
-  getReport: (runId) => request(`/api/runs/${runId}/report`),
+  getReport: (runId) => request(`/api/runs/${runId}/report`, { cacheTtlMs: 15000 }),
   flagClaim: (runId, payload) =>
     request(`/api/runs/${runId}/citations/flag`, {
       method: 'POST',
@@ -225,7 +291,8 @@ export const api = {
       body: JSON.stringify(payload),
       timeoutMs: LONG_TIMEOUT_MS,
     }),
-  listFlashcards: (sessionId) => request(`/api/sessions/${sessionId}/flashcards`),
+  listFlashcards: (sessionId) =>
+    request(`/api/sessions/${sessionId}/flashcards`, { cacheTtlMs: 15000 }),
   generateFlashcards: (sessionId, payload = {}) =>
     request(`/api/sessions/${sessionId}/flashcards/generate`, {
       method: 'POST',
@@ -243,7 +310,8 @@ export const api = {
       body: JSON.stringify(payload),
       timeoutMs: LONG_TIMEOUT_MS,
     }),
-  listNotes: (sessionId) => request(`/api/sessions/${sessionId}/notes`),
+  listNotes: (sessionId) =>
+    request(`/api/sessions/${sessionId}/notes`, { cacheTtlMs: 15000 }),
   generateNotes: (sessionId, payload = {}) =>
     request(`/api/sessions/${sessionId}/notes/generate`, {
       method: 'POST',
@@ -263,7 +331,8 @@ export const api = {
   deleteNote: (noteId) => request(`/api/notes/${noteId}`, { method: 'DELETE' }),
 
   // Study Plan (Phase 4)
-  getStudyPlan: (sessionId) => request(`/api/sessions/${sessionId}/plan`),
+  getStudyPlan: (sessionId) =>
+    request(`/api/sessions/${sessionId}/plan`, { cacheTtlMs: 15000 }),
   regeneratePlan: (sessionId, payload) =>
     request(`/api/sessions/${sessionId}/plan`, {
       method: 'POST',
@@ -291,5 +360,7 @@ export const api = {
 
   // Progress Analytics (Phase 4)
   getProgress: (sessionId, period = '4w') =>
-    request(`/api/progress/${sessionId}?period=${encodeURIComponent(period)}`),
+    request(`/api/progress/${sessionId}?period=${encodeURIComponent(period)}`, {
+      cacheTtlMs: 15000,
+    }),
 }

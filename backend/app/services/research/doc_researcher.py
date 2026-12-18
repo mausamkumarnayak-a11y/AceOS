@@ -119,7 +119,7 @@ def run_doc_researcher_agent(
             f"<document_data>\n{context_lines}\n</document_data>"
         )
         try:
-            res = ask_ai_json(sys_prompt, user_prompt, settings=settings)
+            res = ask_ai_json(sys_prompt, user_prompt, settings=settings, max_tokens=900)
             raw_concepts = res.get("concepts", [])
             valid_ids = {ev.chunk_id for ev in collected}
             if isinstance(raw_concepts, list):

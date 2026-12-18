@@ -86,7 +86,7 @@ def run_planner_agent(
             f"Available sources:\n{source_summary}\n</session_data>"
         )
         try:
-            raw_json = ask_ai_json(sys_prompt, user_prompt, settings=settings)
+            raw_json = ask_ai_json(sys_prompt, user_prompt, settings=settings, max_tokens=500)
             sub_qs = raw_json.get("sub_questions")
             if isinstance(sub_qs, list) and len(sub_qs) >= 2:
                 cleaned_qs = [str(q).strip() for q in sub_qs if str(q).strip()][:6]

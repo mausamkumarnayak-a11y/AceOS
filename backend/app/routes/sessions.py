@@ -2,11 +2,12 @@
 
 from pathlib import Path
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import Settings, get_settings
 from ..db import get_db
-from ..models import Document, StudySession
+from ..models import Document, DocumentChunk, StudySession
 from ..schemas import (
     DocumentResponse,
     SessionCreateRequest,
@@ -171,7 +172,17 @@ def list_session_sources(
         .order_by(Document.created_at.asc())
         .all()
     )
-    serialized = [serialize_document(db, d) for d in docs]
+    doc_ids = [d.id for d in docs]
+    chunk_counts: dict[str, int] = {}
+    if doc_ids:
+        rows = (
+            db.query(DocumentChunk.document_id, func.count(DocumentChunk.id))
+            .filter(DocumentChunk.document_id.in_(doc_ids))
+            .group_by(DocumentChunk.document_id)
+            .all()
+        )
+        chunk_counts = {doc_id: int(cnt) for doc_id, cnt in rows}
+    serialized = [serialize_document(db, d, chunk_count=chunk_counts.get(d.id, 0)) for d in docs]
     return SessionSourcesResponse(
         session_id=session.id,
         total=len(serialized),

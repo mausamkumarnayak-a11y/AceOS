@@ -97,8 +97,8 @@ class Settings(BaseModel):
     # LangGraph research checkpointing & SSE limits
     langgraph_checkpoint_db: str = ""
     langgraph_checkpoint_url: str = ""
-    sse_poll_interval_seconds: float = 0.25
-    sse_heartbeat_seconds: float = 10.0
+    sse_poll_interval_seconds: float = 1.0
+    sse_heartbeat_seconds: float = 15.0
 
     # NVIDIA Nemotron AI config
     nvidia_api_key: str = ""
@@ -140,8 +140,8 @@ def get_settings() -> Settings:
             "LANGGRAPH_CHECKPOINT_DB", str(BACKEND_DIR / "aceos_checkpoints.db")
         ).strip(),
         langgraph_checkpoint_url=os.getenv("LANGGRAPH_CHECKPOINT_URL", "").strip(),
-        sse_poll_interval_seconds=float(os.getenv("SSE_POLL_INTERVAL_SECONDS", "0.25")),
-        sse_heartbeat_seconds=float(os.getenv("SSE_HEARTBEAT_SECONDS", "10.0")),
+        sse_poll_interval_seconds=float(os.getenv("SSE_POLL_INTERVAL_SECONDS", "1.0")),
+        sse_heartbeat_seconds=float(os.getenv("SSE_HEARTBEAT_SECONDS", "15.0")),
         nvidia_api_key=os.getenv("NVIDIA_API_KEY", "").strip(),
         nvidia_base_url=os.getenv(
             "NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"

@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from ...config import Settings
 from ...models import Document, DocumentChunk
-from ..retrieval import verify_citation_against_db
+from ..retrieval import verify_citations_batch
 from .events import emit_run_event, is_run_cancelled, update_step_statuses
 from .state import ResearchState, VerificationConflict, VerifiedClaim
 
@@ -38,14 +38,19 @@ def run_verifier_agent(
     open_questions: list[dict] = []
     conflicts: list[VerificationConflict] = []
 
-    # 1. Verify concept findings from DocumentResearcher
+    # Batch-verify all cited chunk IDs in a single DB query
     concepts = (state.get("document_findings") or {}).get("concepts", [])
+    raw_preds = state.get("predictions") or []
+    all_cids: list[str] = []
+    for c in concepts:
+        all_cids.extend(c.get("chunk_ids", []))
+    for pred in raw_preds:
+        all_cids.extend(pred.get("chunk_ids", []))
+    verified_map = verify_citations_batch(db, session_id, all_cids)
+
+    # 1. Verify concept findings from DocumentResearcher
     for idx, c in enumerate(concepts, start=1):
-        valid_cids: list[str] = []
-        for cid in c.get("chunk_ids", []):
-            ev = verify_citation_against_db(db, session_id, cid)
-            if ev:
-                valid_cids.append(ev.chunk_id)
+        valid_cids = [cid for cid in c.get("chunk_ids", []) if cid in verified_map]
 
         if valid_cids:
             verified_claims.append(
@@ -69,12 +74,8 @@ def run_verifier_agent(
 
     # 2. Verify predicted questions have real DB chunks
     verified_predictions: list[dict] = []
-    for pred in state.get("predictions") or []:
-        valid_cids = []
-        for cid in pred.get("chunk_ids", []):
-            ev = verify_citation_against_db(db, session_id, cid)
-            if ev:
-                valid_cids.append(ev.chunk_id)
+    for pred in raw_preds:
+        valid_cids = [cid for cid in pred.get("chunk_ids", []) if cid in verified_map]
         if valid_cids:
             pred_copy = dict(pred)
             pred_copy["chunk_ids"] = valid_cids
@@ -89,18 +90,14 @@ def run_verifier_agent(
 
     # 3. Conflict detection: syllabus vs past paper gaps & cross-source inconsistencies
     syl_analysis = state.get("syllabus_analysis") or {}
-    syl_chunk = (
-        db.query(DocumentChunk)
+    rep_rows = (
+        db.query(DocumentChunk, Document.kind)
         .join(Document, DocumentChunk.document_id == Document.id)
-        .filter(Document.session_id == session_id, Document.kind == "syllabus")
-        .first()
+        .filter(Document.session_id == session_id, Document.kind.in_(["syllabus", "paper"]))
+        .all()
     )
-    paper_chunk = (
-        db.query(DocumentChunk)
-        .join(Document, DocumentChunk.document_id == Document.id)
-        .filter(Document.session_id == session_id, Document.kind == "paper")
-        .first()
-    )
+    syl_chunk = next((ch for ch, k in rep_rows if k == "syllabus"), None)
+    paper_chunk = next((ch for ch, k in rep_rows if k == "paper"), None)
 
     for gap_topic in syl_analysis.get("insufficient_coverage_topics", [])[:3]:
         cids = [c.id for c in (syl_chunk, paper_chunk) if c is not None]

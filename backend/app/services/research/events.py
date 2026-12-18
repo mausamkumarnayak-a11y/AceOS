@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 from typing import Any
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ...models import AuditLog, ResearchQuestion, ResearchRun, RunEvent
@@ -65,7 +65,6 @@ def emit_run_event(
         run.events_json = summary_list
 
     db.commit()
-    db.refresh(evt)
     return evt
 
 
@@ -87,16 +86,16 @@ def append_audit_log(
     )
     db.add(log)
     db.commit()
-    db.refresh(log)
     return log
 
 
 def is_run_cancelled(db: Session, run_id: str) -> bool:
-    db.expire_all()
-    run = db.get(ResearchRun, run_id)
-    if not run:
+    status = db.execute(
+        select(ResearchRun.status).where(ResearchRun.id == run_id)
+    ).scalar_one_or_none()
+    if status is None:
         return True
-    return run.status in {"stopped", "rejected", "cancelled"}
+    return status in {"stopped", "rejected", "cancelled"}
 
 
 def sync_plan_to_db(

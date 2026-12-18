@@ -154,7 +154,7 @@ def run_predictor_agent(
         )
         user_prompt = f"<evidence>\n{ev_block}\n</evidence>"
         try:
-            ai_res = ask_ai_json(sys_prompt, user_prompt, settings=settings)
+            ai_res = ask_ai_json(sys_prompt, user_prompt, settings=settings, max_tokens=700)
             q_list = ai_res.get("questions", [])
             if isinstance(q_list, list):
                 by_cid = {
