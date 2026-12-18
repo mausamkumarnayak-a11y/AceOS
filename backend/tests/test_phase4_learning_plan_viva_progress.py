@@ -459,3 +459,62 @@ def test_citation_flag_persistence_and_cross_device_protection(tmp_path):
             == 403
         )
     engine.dispose()
+
+
+def test_topic_only_prompt_decoding_generates_report_and_learn_content(tmp_path: Path) -> None:
+    from app.services.topic_guide import decode_topic_intent
+
+    assert decode_topic_intent("I want to learn python", "Python") == "Python"
+    assert decode_topic_intent("teach me dynamic programming", "") == "Dynamic Programming"
+
+    client, engine = _build_client(tmp_path)
+    headers = {"X-Device-Id": "dev-topic-only"}
+    try:
+        s = client.post(
+            "/api/sessions",
+            headers=headers,
+            json={
+                "subject": "Python",
+                "daysToExam": 12,
+                "studyHoursPerDay": 4.0,
+                "topicPrompt": "I want to learn python",
+                "selectedOutputs": ["cited_report", "study_plan", "flashcards", "quiz", "short_notes"],
+            },
+        )
+        assert s.status_code == 201
+        sid = s.json()["id"]
+
+        run_resp = client.post(f"/api/sessions/{sid}/runs", headers=headers, json={})
+        assert run_resp.status_code == 201
+        rid = run_resp.json()["id"]
+
+        approve = client.post(
+            f"/api/runs/{rid}/approve",
+            headers=headers,
+            json={"decision": "approve", "wait": True},
+        )
+        assert approve.status_code == 200
+
+        rep_resp = client.get(f"/api/runs/{rid}/report", headers=headers)
+        assert rep_resp.status_code == 200
+        report = rep_resp.json()
+
+        assert report["stats"]["papersAnalysed"] == 0
+        assert len(report["summaryClaims"]) >= 1
+        assert len(report["heatmap"]) >= 1
+        assert len(report["predictedQuestions"]) >= 1
+        assert report["conflicts"] == []
+
+        explain = client.post(
+            "/api/learn/explain",
+            headers=headers,
+            json={"sessionId": sid, "concept": "Python", "mode": "simple"},
+        )
+        assert explain.status_code == 200
+        body = explain.json()
+        assert body["title"]
+        assert body["oneLine"]
+        assert body["realWorldExample"]["text"]
+        assert len(body["citations"]) >= 1
+    finally:
+        engine.dispose()

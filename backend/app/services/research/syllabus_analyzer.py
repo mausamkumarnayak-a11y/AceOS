@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from ...config import Settings
 from ...models import Document, DocumentChunk
+from ..topic_guide import decode_topic_intent
 from .events import emit_run_event, is_run_cancelled, update_step_statuses
 from .state import ResearchState, SyllabusAnalysisOutput, SyllabusTopicItem
 
@@ -86,7 +87,7 @@ def run_syllabus_analyzer_agent(
     syllabus_rows = (
         db.query(DocumentChunk, Document)
         .join(Document, DocumentChunk.document_id == Document.id)
-        .filter(Document.session_id == session_id, Document.kind == "syllabus")
+        .filter(Document.session_id == session_id, Document.kind.in_(["syllabus", "topic"]))
         .order_by(DocumentChunk.chunk_order.asc())
         .all()
     )
@@ -95,7 +96,7 @@ def run_syllabus_analyzer_agent(
     other_rows = (
         db.query(DocumentChunk, Document)
         .join(Document, DocumentChunk.document_id == Document.id)
-        .filter(Document.session_id == session_id, Document.kind != "syllabus")
+        .filter(Document.session_id == session_id, ~Document.kind.in_(["syllabus", "topic"]))
         .all()
     )
     paper_chunks = [(ch, d) for ch, d in other_rows if d.kind == "paper"]
@@ -103,12 +104,13 @@ def run_syllabus_analyzer_agent(
 
     topics = _extract_syllabus_topics_from_chunks(syllabus_chunks)
 
-    # Fallback if no explicit syllabus PDF was uploaded: derive topic candidates from prompt/materials
+    # Fallback if no explicit syllabus PDF was uploaded: derive clean topic candidates from prompt/materials
     if not topics and state.get("topic_prompt"):
+        cleaned_prompt = decode_topic_intent(state.get("topic_prompt"), state.get("subject"))
         raw_parts = [
             p.strip(" .")
-            for p in re.split(r"[,;\n]", state["topic_prompt"])
-            if len(p.strip()) >= 3
+            for p in re.split(r"[,;\n]", cleaned_prompt)
+            if len(p.strip()) >= 2
         ]
         for p in raw_parts[:6]:
             topics.append(SyllabusTopicItem(topic=p[:80], covered_in_materials=bool(other_rows)))

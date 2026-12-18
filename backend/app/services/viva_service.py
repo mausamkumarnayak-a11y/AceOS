@@ -16,6 +16,7 @@ from ..models import (
 from .ai_client import AIClientError, ask_ai_json
 from .research.events import append_audit_log
 from .retrieval import KeywordRetriever, RetrievalFilters, tokenize_keywords, verify_citation_against_db
+from .topic_guide import ensure_topic_guide_chunks
 
 
 def _generate_viva_questions(
@@ -27,6 +28,7 @@ def _generate_viva_questions(
     count: int,
     settings: Settings,
 ) -> list[dict]:
+    ensure_topic_guide_chunks(db, session, settings)
     retriever = KeywordRetriever()
     hits = retriever.retrieve(
         db,

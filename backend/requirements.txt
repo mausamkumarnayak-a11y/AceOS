@@ -13,6 +13,7 @@ python-docx>=1.1.2
 python-pptx>=1.0.2
 Pillow>=11.0.0
 beautifulsoup4>=4.12.3
+youtube-transcript-api>=1.0.0
 langgraph>=0.2.50
 langgraph-checkpoint-sqlite>=2.0.0
 langgraph-checkpoint-postgres>=2.0.0

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from ...config import Settings, to_psycopg_dsn
 from ...models import ResearchRun, StudySession
+from ..topic_guide import ensure_topic_guide_chunks
 from .doc_researcher import run_doc_researcher_agent
 from .events import append_audit_log, emit_run_event, is_run_cancelled, sync_plan_to_db
 from .pattern_analyzer import run_pattern_analyzer_agent
@@ -219,6 +220,7 @@ def start_research_run(
 ) -> ResearchRun:
     """Invoke the LangGraph workflow up to the human approval interrupt."""
     try:
+        ensure_topic_guide_chunks(db, session, settings)
         with _open_checkpointer(settings, checkpoint_db_path) as saver:
             graph = build_research_graph(db, settings, saver)
             initial_state: ResearchState = {

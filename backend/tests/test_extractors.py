@@ -341,6 +341,67 @@ def test_url_extraction_and_ssrf_protection(tmp_path, monkeypatch):
         extract_url("https://example.org/redirect-local", settings, http_client=client)
 
 
+def test_youtube_url_oembed_and_transcript_fallback(monkeypatch, tmp_path: Path) -> None:
+    import app.services.extractors.url_extractor as url_mod
+
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(
+        "app.services.extractors.url_extractor.socket.getaddrinfo",
+        lambda host, port, type=None: [(2, 1, 6, "", ("142.250.190.78", port))],
+    )
+
+    def yt_handler(request: httpx.Request) -> httpx.Response:
+        if "youtube.com/oembed" in str(request.url):
+            return httpx.Response(
+                200,
+                json={
+                    "title": "Python Full Course for Beginners",
+                    "author_name": "CodeWithHarry",
+                },
+                headers={"content-type": "application/json"},
+            )
+        return httpx.Response(429, text="Too Many Requests")
+
+    client = httpx.Client(transport=httpx.MockTransport(yt_handler), follow_redirects=False)
+
+    # 1. With transcript available
+    monkeypatch.setattr(
+        url_mod,
+        "_fetch_youtube_transcript_text",
+        lambda video_id, max_chars=25000: (
+            "[00:00] Welcome to Python programming.\n"
+            "[00:15] Variables, data types, and control flow.",
+            "en",
+        ),
+    )
+    res_full = extract_url(
+        "https://youtu.be/UrsmFxElp5k?si=9x7hnsI0TwrBM91h",
+        settings,
+        http_client=client,
+    )
+    assert "Python Full Course for Beginners" in res_full.title
+    assert res_full.extraction_status == "completed"
+    assert "CodeWithHarry" in res_full.segments[0].text
+    assert "Variables, data types" in res_full.segments[0].text
+
+    # 2. Without transcript (fallback to oEmbed metadata, never failing with HTTP 429)
+    monkeypatch.setattr(
+        url_mod,
+        "_fetch_youtube_transcript_text",
+        lambda video_id, max_chars=25000: ("", None),
+    )
+    res_partial = extract_url(
+        "https://www.youtube.com/watch?v=UrsmFxElp5k",
+        settings,
+        http_client=client,
+    )
+    assert "Python Full Course for Beginners" in res_partial.title
+    assert res_partial.extraction_status == "partial"
+    assert res_partial.extraction_note is not None
+    assert "captions" in res_partial.extraction_note.lower() or "transcript" in res_partial.extraction_note.lower()
+    assert "CodeWithHarry" in res_partial.segments[0].text
+
+
 def test_chunker_preserves_metadata_order_and_question_marks():
     segments = [
         ExtractedSegment(

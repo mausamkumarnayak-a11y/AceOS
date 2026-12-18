@@ -20,6 +20,7 @@ from ..models import (
 from .ai_client import AIClientError, ask_ai_json
 from .research.events import append_audit_log
 from .retrieval import KeywordRetriever, RetrievalFilters, verify_citation_against_db
+from .topic_guide import decode_topic_intent, ensure_topic_guide_chunks
 
 
 def _build_sources_catalog_from_evidence(evidence_list) -> tuple[dict, list[dict]]:
@@ -82,6 +83,9 @@ def explain_concept(
     cached_entry = _EXPLAIN_CACHE.get(cache_key)
     if cached_entry and time.monotonic() < cached_entry[0]:
         return cached_entry[1]
+
+    ensure_topic_guide_chunks(db, session, settings)
+    concept = decode_topic_intent(concept, session.subject)
 
     retriever = KeywordRetriever()
     hits = retriever.retrieve(
@@ -432,6 +436,7 @@ def generate_flashcards(
     settings: Settings,
 ) -> list[Flashcard]:
     """Generate and persist source-grounded flashcards for the session."""
+    ensure_topic_guide_chunks(db, session, settings)
     retriever = KeywordRetriever()
     hits = retriever.retrieve(
         db,
@@ -525,6 +530,7 @@ def generate_quizzes(
     settings: Settings,
 ) -> list[dict]:
     """Generate topic-specific MCQ, true/false, and short-answer quiz questions grounded in stored chunks."""
+    ensure_topic_guide_chunks(db, session, settings)
     retriever = KeywordRetriever()
     hits = retriever.retrieve(
         db,
@@ -648,6 +654,7 @@ def generate_short_notes(
     settings: Settings,
 ) -> list[LearningNote]:
     """Generate concise revision notes organized by topic/subtopic with verified citations."""
+    ensure_topic_guide_chunks(db, session, settings)
     retriever = KeywordRetriever()
     hits = retriever.retrieve(
         db,

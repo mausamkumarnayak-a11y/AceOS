@@ -1,14 +1,28 @@
-"""SSRF-protected website URL fetcher and readable content extractor."""
+"""SSRF-protected website and YouTube URL fetcher and readable content extractor."""
 
 import ipaddress
+import re
 import socket
-from urllib.parse import urljoin, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
 
 from ...config import Settings
 from .base import ExtractedSegment, ExtractionError, ExtractionResult
+
+YOUTUBE_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+    "www.youtu.be",
+    "youtube-nocookie.com",
+    "www.youtube-nocookie.com",
+}
+
+_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 BLOCKED_HOSTNAMES = {
     "localhost",
@@ -110,14 +124,162 @@ def _extract_readable_html(html_text: str) -> tuple[str | None, str]:
     return page_title, "\n".join(deduped)
 
 
+def _extract_youtube_video_id(raw_url: str) -> str | None:
+    parsed = urlparse(raw_url.strip())
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if host not in YOUTUBE_HOSTS:
+        return None
+
+    path_parts = [p for p in parsed.path.split("/") if p]
+    if host in {"youtu.be", "www.youtu.be"} and path_parts:
+        candidate = path_parts[0]
+        return candidate if _VIDEO_ID_RE.match(candidate) else None
+
+    qs = parse_qs(parsed.query)
+    if "v" in qs and qs["v"]:
+        candidate = qs["v"][0]
+        return candidate if _VIDEO_ID_RE.match(candidate) else None
+
+    if len(path_parts) >= 2 and path_parts[0] in {"shorts", "embed", "live", "v"}:
+        candidate = path_parts[1]
+        return candidate if _VIDEO_ID_RE.match(candidate) else None
+
+    return None
+
+
+def _fetch_youtube_transcript_text(video_id: str) -> tuple[str | None, str | None]:
+    """Return (transcript_text, language_code) using youtube-transcript-api if available."""
+    try:
+        from youtube_transcript_api import YouTubeTranscriptApi
+    except ImportError:
+        return None, None
+
+    try:
+        api = YouTubeTranscriptApi()
+        fetched = None
+        try:
+            fetched = api.fetch(video_id, languages=["en", "en-US", "en-GB", "hi"])
+        except Exception:
+            transcript_list = api.list(video_id)
+            for tr in transcript_list:
+                fetched = tr.fetch()
+                break
+
+        if not fetched:
+            return None, None
+
+        lines: list[str] = []
+        for item in fetched:
+            txt = getattr(item, "text", None) or (item.get("text") if isinstance(item, dict) else "")
+            start = getattr(item, "start", None)
+            if start is None and isinstance(item, dict):
+                start = item.get("start", 0)
+            cleaned = re.sub(r"\s+", " ", str(txt or "")).strip()
+            if not cleaned:
+                continue
+            mins = int(float(start or 0) // 60)
+            secs = int(float(start or 0) % 60)
+            lines.append(f"[{mins:02d}:{secs:02d}] {cleaned}")
+
+        if not lines:
+            return None, None
+        lang = getattr(fetched, "language_code", None) or getattr(fetched, "language", None)
+        return "\n".join(lines), (str(lang) if lang else None)
+    except Exception:
+        return None, None
+
+
+def _extract_youtube_url(
+    raw_url: str,
+    video_id: str,
+    settings: Settings,
+    http_client: httpx.Client | None = None,
+) -> ExtractionResult:
+    """Extract YouTube video metadata (oEmbed) + transcript captions safely."""
+    oembed_url = f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={video_id}&format=json"
+    validate_external_url(oembed_url)
+
+    owns_client = http_client is None
+    client = http_client or httpx.Client(
+        follow_redirects=True,
+        timeout=settings.url_timeout_seconds,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    )
+
+    title: str | None = None
+    author: str | None = None
+    try:
+        try:
+            resp = client.get(oembed_url)
+            if resp.status_code == 200:
+                data = resp.json()
+                title = (data.get("title") or "").strip() or None
+                author = (data.get("author_name") or "").strip() or None
+        except Exception:
+            pass
+
+        transcript_text, lang_code = _fetch_youtube_transcript_text(video_id)
+
+        if transcript_text:
+            header = f"YouTube Video: {title or video_id}"
+            if author:
+                header += f" by {author}"
+            full_text = f"{header}\nSource URL: {raw_url.strip()}\n\nTranscript:\n{transcript_text}"
+            note = f"YouTube transcript extracted ({lang_code or 'captions'})."
+            status = "completed"
+        elif title:
+            full_text = (
+                f"YouTube Video: {title}\n"
+                + (f"Channel: {author}\n" if author else "")
+                + f"Source URL: {raw_url.strip()}\n"
+                + f"Study topic derived from video title '{title}'. Captions were unavailable for direct download."
+            )
+            note = "YouTube captions unavailable; extracted video title & metadata."
+            status = "partial"
+        else:
+            raise ExtractionError(
+                "Could not extract transcript or metadata from this YouTube video.",
+                status_code=422,
+            )
+
+        return ExtractionResult(
+            segments=[
+                ExtractedSegment(
+                    text=full_text,
+                    page_number=1,
+                    unit_label="YouTube video",
+                )
+            ],
+            page_count=1,
+            meta_label="YouTube video",
+            title=(title or f"YouTube Video ({video_id})")[:255],
+            extraction_status=status,
+            extraction_note=note,
+        )
+    finally:
+        if owns_client:
+            client.close()
+
+
 def extract_url(
     raw_url: str,
     settings: Settings,
     http_client: httpx.Client | None = None,
 ) -> ExtractionResult:
-    """Fetch an external webpage safely (with redirect revalidation) and extract readable text."""
+    """Fetch an external webpage or YouTube video safely and extract readable text."""
     current_url = validate_external_url(raw_url)
-    headers = {"User-Agent": "AceOS-Bot/1.0 (+https://aceos.local)"}
+    yt_video_id = _extract_youtube_video_id(current_url)
+    if yt_video_id:
+        return _extract_youtube_url(current_url, yt_video_id, settings, http_client=http_client)
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
 
     owns_client = http_client is None
     client = http_client or httpx.Client(

@@ -100,14 +100,15 @@ def run_verifier_agent(
     paper_chunk = next((ch for ch, k in rep_rows if k == "paper"), None)
 
     for gap_topic in syl_analysis.get("insufficient_coverage_topics", [])[:3]:
-        cids = [c.id for c in (syl_chunk, paper_chunk) if c is not None]
-        conflicts.append(
-            VerificationConflict(
-                id=f"conf-{uuid.uuid4().hex[:6]}",
-                text=f"Syllabus topic '{gap_topic}' has no matching coverage in uploaded past papers.",
-                chunk_ids=cids,
+        if paper_chunk is not None:
+            cids = [c.id for c in (syl_chunk, paper_chunk) if c is not None]
+            conflicts.append(
+                VerificationConflict(
+                    id=f"conf-{uuid.uuid4().hex[:6]}",
+                    text=f"Syllabus topic '{gap_topic}' has no matching coverage in uploaded past papers.",
+                    chunk_ids=cids,
+                )
             )
-        )
 
     for unlisted in syl_analysis.get("unlisted_paper_topics", [])[:3]:
         cids = [c.id for c in (paper_chunk, syl_chunk) if c is not None]
