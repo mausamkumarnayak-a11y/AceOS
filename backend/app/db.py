@@ -32,7 +32,7 @@ def create_db_engine(database_url: str | None = None):
 
     parsed = make_url(url)
     host = (parsed.host or "").lower()
-    connect_args: dict = {}
+    connect_args: dict = {"connect_timeout": 10}
     if (
         settings.db_sslmode
         and "sslmode" not in parsed.query
@@ -99,6 +99,26 @@ def _ensure_additive_columns(target_engine) -> None:
     }
 
     with target_engine.begin() as conn:
+        if target_engine.dialect.name == "postgresql":
+            rows = conn.execute(
+                text(
+                    "SELECT table_name, column_name "
+                    "FROM information_schema.columns "
+                    "WHERE table_schema = current_schema()"
+                )
+            ).fetchall()
+            cols_by_table: dict[str, set[str]] = {}
+            for tbl, col in rows:
+                cols_by_table.setdefault(tbl, set()).add(col)
+            for table_name, columns in additive_columns.items():
+                existing = cols_by_table.get(table_name)
+                if existing is None:
+                    continue
+                for col_name, col_type in columns:
+                    if col_name not in existing:
+                        conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {col_name} {col_type}"))
+            return
+
         inspector = sa_inspect(conn)
         existing_tables = set(inspector.get_table_names())
         for table_name, columns in additive_columns.items():

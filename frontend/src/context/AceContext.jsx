@@ -121,7 +121,7 @@ export function normalizeRunPayload(runData) {
 }
 
 export function AceProvider({ children }) {
-  const [mode, setMode] = useState(() => localStorage.getItem(MODE_KEY) || 'sample')
+  const [mode, setMode] = useState(() => localStorage.getItem(MODE_KEY) || 'live')
   const [activeSessionId, setActiveSessionId] = useState(
     () => localStorage.getItem(SESSION_KEY) || null
   )
@@ -129,15 +129,14 @@ export function AceProvider({ children }) {
     () => localStorage.getItem(RUN_KEY) || null
   )
 
-  const isInitialLive =
-    typeof window !== 'undefined' &&
-    localStorage.getItem(MODE_KEY) === 'live' &&
-    Boolean(localStorage.getItem(SESSION_KEY))
+  const isExplicitSample =
+    typeof window !== 'undefined' && localStorage.getItem(MODE_KEY) === 'sample'
 
   const [session, setSession] = useState(() =>
-    isInitialLive
-      ? {
-          id: localStorage.getItem(SESSION_KEY),
+    isExplicitSample
+      ? clone(SAMPLE_DATA.session)
+      : {
+          id: localStorage.getItem(SESSION_KEY) || 'new',
           subject: '',
           examDate: '2026-12-30',
           daysToExam: 12,
@@ -147,33 +146,36 @@ export function AceProvider({ children }) {
           selectedOutputs: ['cited_report', 'topic_heatmap', 'predicted_questions', 'study_plan'],
           sources: [],
         }
-      : clone(SAMPLE_DATA.session)
   )
   const [traceRun, setTraceRun] = useState(() =>
-    isInitialLive ? clone(EMPTY_LIVE_TRACE) : clone(SAMPLE_DATA.traceRun)
+    isExplicitSample ? clone(SAMPLE_DATA.traceRun) : clone(EMPTY_LIVE_TRACE)
   )
   const [sourcesCatalog, setSourcesCatalog] = useState(() =>
-    isInitialLive ? {} : clone(SAMPLE_DATA.sourcesCatalog)
+    isExplicitSample ? clone(SAMPLE_DATA.sourcesCatalog) : {}
   )
   const [report, setReport] = useState(() =>
-    isInitialLive ? clone(EMPTY_LIVE_REPORT) : clone(SAMPLE_DATA.report)
+    isExplicitSample ? clone(SAMPLE_DATA.report) : clone(EMPTY_LIVE_REPORT)
   )
-  const [learnConcepts, setLearnConcepts] = useState(() => clone(SAMPLE_DATA.learnConcepts))
+  const [learnConcepts, setLearnConcepts] = useState(() =>
+    isExplicitSample ? clone(SAMPLE_DATA.learnConcepts) : []
+  )
   const [studyPlan, setStudyPlan] = useState(() =>
-    isInitialLive ? clone(EMPTY_LIVE_PLAN) : clone(SAMPLE_DATA.studyPlan)
+    isExplicitSample ? clone(SAMPLE_DATA.studyPlan) : clone(EMPTY_LIVE_PLAN)
   )
   const [vivaData, setVivaData] = useState(() =>
-    isInitialLive ? clone(EMPTY_LIVE_VIVA) : clone(SAMPLE_DATA.viva)
+    isExplicitSample ? clone(SAMPLE_DATA.viva) : clone(EMPTY_LIVE_VIVA)
   )
   const [progress, setProgress] = useState(() =>
-    isInitialLive ? clone(EMPTY_LIVE_PROGRESS) : clone(SAMPLE_DATA.progress)
+    isExplicitSample ? clone(SAMPLE_DATA.progress) : clone(EMPTY_LIVE_PROGRESS)
   )
   const [reviewQueue, setReviewQueue] = useState(() =>
-    isInitialLive ? [] : ['AVL rotations', 'Dijkstra relaxation']
+    isExplicitSample ? ['AVL rotations', 'Dijkstra relaxation'] : []
   )
   const [flaggedClaims, setFlaggedClaims] = useState([])
   const [sampleModalOpen, setSampleModalOpen] = useState(false)
-  const [bootingSession, setBootingSession] = useState(isInitialLive)
+  const [bootingSession, setBootingSession] = useState(
+    () => !isExplicitSample && Boolean(localStorage.getItem(SESSION_KEY))
+  )
 
   const [drawer, setDrawer] = useState({
     open: false,
@@ -239,37 +241,37 @@ export function AceProvider({ children }) {
             }
           }
         })
-        .catch(() => {
+        .catch((err) => {
           if (!active) return
-          // If saved session expired/missing, revert gracefully to sample
-          setMode('sample')
-          setActiveSessionId(null)
-          setActiveRunId(null)
-          setSession(clone(SAMPLE_DATA.session))
-          setTraceRun(clone(SAMPLE_DATA.traceRun))
-          setSourcesCatalog(clone(SAMPLE_DATA.sourcesCatalog))
-          setReport(clone(SAMPLE_DATA.report))
-          setStudyPlan(clone(SAMPLE_DATA.studyPlan))
-          setVivaData(clone(SAMPLE_DATA.viva))
-          setProgress(clone(SAMPLE_DATA.progress))
-          setReviewQueue(['AVL rotations', 'Dijkstra relaxation'])
+          // If saved session expired/missing, clear IDs and stay in clean empty live state
+          if (err?.status === 404 || err?.status === 403) {
+            setActiveSessionId(null)
+            setActiveRunId(null)
+            setSession({
+              id: 'new',
+              subject: '',
+              examDate: '2026-12-30',
+              daysToExam: 12,
+              studyHoursPerDay: 4,
+              topicPrompt: '',
+              language: 'English',
+              selectedOutputs: ['cited_report', 'topic_heatmap', 'predicted_questions', 'study_plan'],
+              sources: [],
+            })
+            setTraceRun(clone(EMPTY_LIVE_TRACE))
+            setSourcesCatalog({})
+            setReport(clone(EMPTY_LIVE_REPORT))
+            setStudyPlan(clone(EMPTY_LIVE_PLAN))
+            setVivaData(clone(EMPTY_LIVE_VIVA))
+            setProgress(clone(EMPTY_LIVE_PROGRESS))
+            setReviewQueue([])
+          }
         })
         .finally(() => {
           if (active) setBootingSession(false)
         })
     } else {
-      api
-        .getSample()
-        .then((data) => {
-          if (!active || !data) return
-          if (data.session) setSession(data.session)
-          if (data.traceRun) setTraceRun(data.traceRun)
-          if (data.sourcesCatalog) setSourcesCatalog(data.sourcesCatalog)
-          if (data.report) setReport(data.report)
-          if (data.studyPlan) setStudyPlan(data.studyPlan)
-          if (data.progress) setProgress(data.progress)
-        })
-        .catch(() => {})
+      setBootingSession(false)
     }
     return () => {
       active = false

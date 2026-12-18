@@ -1,6 +1,7 @@
 """FastAPI application entry point for AceOS."""
 
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,7 +23,13 @@ from .routes.viva import router as viva_router
 async def lifespan(_app: FastAPI):
     settings = get_settings()
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
-    init_db()
+    try:
+        init_db()
+    except Exception as exc:
+        logging.getLogger("aceos.startup").warning(
+            "Deferred database initialization on startup: %s",
+            type(exc).__name__,
+        )
     yield
 
 

@@ -102,7 +102,7 @@ export function Sidebar({ isOpen, isDesktop, onClose, onOpenSampleModal }) {
       <div className="p-3 space-y-2.5 border-t border-border/60">
         <div className="rounded-xl bg-surface-2 px-3.5 py-2.5 border border-border">
           <p className="text-sm font-semibold text-text truncate">
-            {session.subject || 'Data Structures'}
+            {session.subject || 'New Study Session'}
           </p>
           <p className="text-xs text-text-muted mt-0.5">
             Exam in {studyPlan.daysToExam ?? session.daysToExam ?? 12} days

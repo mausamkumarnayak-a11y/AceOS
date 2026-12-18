@@ -1,7 +1,40 @@
-import { lazy, Suspense } from 'react'
+import { Component, lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AceProvider } from './context/AceContext'
 import { AppShell } from './components/AppShell'
+
+class AppErrorBoundary extends Component {
+  constructor(props) {
+    super(props)
+    this.state = { hasError: false, message: '' }
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, message: error?.message || 'Unexpected rendering error.' }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="rounded-2xl border border-danger/30 bg-surface p-6 space-y-3">
+          <h2 className="font-display text-xl font-bold text-text">Something went wrong</h2>
+          <p className="text-sm text-text-muted">{this.state.message}</p>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ hasError: false, message: '' })
+              window.location.assign('/sources')
+            }}
+            className="min-h-[40px] rounded-xl bg-accent px-4 py-2 text-sm font-medium text-white cursor-pointer"
+          >
+            Return to Add sources
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 const AddSourcesPage = lazy(() =>
   import('./pages/AddSourcesPage').then((m) => ({ default: m.AddSourcesPage }))
@@ -44,20 +77,22 @@ export default function App() {
     <BrowserRouter>
       <AceProvider>
         <AppShell>
-          <Suspense fallback={<RouteFallback />}>
-            <Routes>
-              <Route path="/" element={<Navigate to="/sources" replace />} />
-              <Route path="/sources" element={<AddSourcesPage />} />
-              <Route path="/outputs" element={<ChooseOutputsPage />} />
-              <Route path="/trace" element={<LiveTracePage />} />
-              <Route path="/report" element={<ReportPage />} />
-              <Route path="/learn" element={<LearnPage />} />
-              <Route path="/plan" element={<StudyPlanPage />} />
-              <Route path="/viva" element={<VoiceVivaPage />} />
-              <Route path="/progress" element={<ProgressPage />} />
-              <Route path="*" element={<NotFoundPage />} />
-            </Routes>
-          </Suspense>
+          <AppErrorBoundary>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                <Route path="/" element={<Navigate to="/sources" replace />} />
+                <Route path="/sources" element={<AddSourcesPage />} />
+                <Route path="/outputs" element={<ChooseOutputsPage />} />
+                <Route path="/trace" element={<LiveTracePage />} />
+                <Route path="/report" element={<ReportPage />} />
+                <Route path="/learn" element={<LearnPage />} />
+                <Route path="/plan" element={<StudyPlanPage />} />
+                <Route path="/viva" element={<VoiceVivaPage />} />
+                <Route path="/progress" element={<ProgressPage />} />
+                <Route path="*" element={<NotFoundPage />} />
+              </Routes>
+            </Suspense>
+          </AppErrorBoundary>
         </AppShell>
       </AceProvider>
     </BrowserRouter>
