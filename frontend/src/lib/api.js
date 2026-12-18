@@ -7,6 +7,9 @@ const READ_CACHE_TTL_MS = 15000
 
 const inflightGets = new Map()
 const readCache = new Map()
+const inflightExplains = new Map()
+const explainCache = new Map()
+const EXPLAIN_CACHE_TTL_MS = 300000
 
 function getCachedRead(key) {
   const entry = readCache.get(key)
@@ -279,12 +282,35 @@ export const api = {
     }),
 
   // Learn, Flashcards, Quizzes, Notes (Phase 4)
-  explainConcept: (payload) =>
-    request('/api/learn/explain', {
+  explainConcept: (payload) => {
+    const key = [
+      payload?.session_id || '',
+      (payload?.concept || '').trim().toLowerCase(),
+      payload?.mode || 'simple',
+      payload?.level || 'intermediate',
+    ].join('|')
+    const cached = explainCache.get(key)
+    if (cached && Date.now() < cached.expiresAt) {
+      return Promise.resolve(cached.data)
+    }
+    if (inflightExplains.has(key)) {
+      return inflightExplains.get(key)
+    }
+    const p = request('/api/learn/explain', {
       method: 'POST',
       body: JSON.stringify(payload),
       timeoutMs: LONG_TIMEOUT_MS,
-    }),
+    })
+      .then((data) => {
+        explainCache.set(key, { data, expiresAt: Date.now() + EXPLAIN_CACHE_TTL_MS })
+        return data
+      })
+      .finally(() => {
+        inflightExplains.delete(key)
+      })
+    inflightExplains.set(key, p)
+    return p
+  },
   checkConcept: (payload) =>
     request('/api/learn/check', {
       method: 'POST',

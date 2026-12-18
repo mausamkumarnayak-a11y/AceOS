@@ -105,14 +105,28 @@ export function LearnPage() {
     }
   }
 
+  const [flashcardsLoaded, setFlashcardsLoaded] = useState(false)
+  const [notesLoaded, setNotesLoaded] = useState(false)
+
   useEffect(() => {
     if (mode !== 'live' || !activeSessionId) return
+    setFlashcardsLoaded(false)
+    setNotesLoaded(false)
     const defaultTopic =
       session.topicPrompt?.split(/[,\n.]/)[0]?.trim() || session.subject || 'Core concept'
     loadLiveExplanation(defaultTopic, explainMode, explainLevel)
-    api.listFlashcards(activeSessionId).then(setFlashcards).catch(() => {})
-    api.listNotes(activeSessionId).then(setNotes).catch(() => {})
   }, [mode, activeSessionId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (mode !== 'live' || !activeSessionId) return
+    if (activeTab === 'flashcards' && !flashcardsLoaded) {
+      setFlashcardsLoaded(true)
+      api.listFlashcards(activeSessionId).then(setFlashcards).catch(() => {})
+    } else if (activeTab === 'notes' && !notesLoaded) {
+      setNotesLoaded(true)
+      api.listNotes(activeSessionId).then(setNotes).catch(() => {})
+    }
+  }, [mode, activeSessionId, activeTab, flashcardsLoaded, notesLoaded])
 
   const switchConcept = (nextIdx) => {
     const next = learnConcepts[nextIdx]
