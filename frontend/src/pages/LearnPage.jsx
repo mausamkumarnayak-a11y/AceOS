@@ -86,9 +86,20 @@ export function LearnPage() {
   const [editNoteForm, setEditNoteForm] = useState({ title: '', summary: '' })
   const [toolLoading, setToolLoading] = useState(false)
 
+  const sourceRevision = JSON.stringify(
+    (session.sources || [])
+      .map((source) => [
+        source.id || '',
+        source.name || '',
+        source.url || '',
+        source.chunkCount ?? '',
+        source.accessedAt || '',
+      ])
+  )
+
   const loadLiveExplanation = async (targetConcept, nextMode = explainMode, nextLevel = explainLevel) => {
     if (mode !== 'live' || !activeSessionId) return
-    const key = `${activeSessionId}::${String(targetConcept).trim().toLowerCase()}::${nextMode}::${nextLevel}`
+    const key = `${activeSessionId}::${sourceRevision}::${String(targetConcept).trim().toLowerCase()}::${nextMode}::${nextLevel}`
     const cached = explainCacheRef.current[key]
     if (cached) {
       setLiveConcept(cached)
@@ -106,6 +117,7 @@ export function LearnPage() {
         concept: targetConcept,
         mode: nextMode,
         level: nextLevel,
+        source_revision: sourceRevision,
       })
       explainCacheRef.current[key] = res
       setLiveConcept(res)

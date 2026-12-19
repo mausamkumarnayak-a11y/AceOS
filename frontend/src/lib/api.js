@@ -10,6 +10,7 @@ const readCache = new Map()
 const inflightExplains = new Map()
 const explainCache = new Map()
 const EXPLAIN_CACHE_TTL_MS = 3600000
+let readCacheGeneration = 0
 
 function getCachedRead(key) {
   const entry = readCache.get(key)
@@ -28,6 +29,8 @@ function setCachedRead(key, data, ttlMs = READ_CACHE_TTL_MS) {
 export function invalidateApiCache(prefix = '') {
   if (!prefix) {
     readCache.clear()
+    inflightGets.clear()
+    readCacheGeneration += 1
     return
   }
   for (const key of readCache.keys()) {
@@ -35,6 +38,12 @@ export function invalidateApiCache(prefix = '') {
       readCache.delete(key)
     }
   }
+  for (const key of inflightGets.keys()) {
+    if (key.includes(prefix)) {
+      inflightGets.delete(key)
+    }
+  }
+  readCacheGeneration += 1
 }
 
 export function getDeviceId() {
@@ -55,10 +64,12 @@ async function request(path, options = {}) {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     signal: externalSignal,
     cacheTtlMs = 0,
+    invalidatePrefixes = [],
     ...fetchOptions
   } = options
   const method = (fetchOptions.method || 'GET').toUpperCase()
   const cacheKey = `${method}:${path}`
+  const requestCacheGeneration = readCacheGeneration
 
   if (method === 'GET' && !externalSignal) {
     if (cacheTtlMs > 0) {
@@ -135,10 +146,14 @@ async function request(path, options = {}) {
     }
 
     const data = res.status === 204 ? null : await res.json()
-    if (method === 'GET' && cacheTtlMs > 0) {
+    if (method === 'GET' && cacheTtlMs > 0 && requestCacheGeneration === readCacheGeneration) {
       setCachedRead(cacheKey, data, cacheTtlMs)
     } else if (method !== 'GET') {
-      readCache.clear()
+      if (invalidatePrefixes.length) {
+        invalidatePrefixes.forEach((prefix) => invalidateApiCache(prefix))
+      } else {
+        invalidateApiCache()
+      }
     }
     return data
   })()
@@ -288,6 +303,7 @@ export const api = {
       (payload?.concept || '').trim().toLowerCase(),
       payload?.mode || 'simple',
       payload?.level || 'intermediate',
+      payload?.source_revision || '',
     ].join('|')
     const cached = explainCache.get(key)
     if (cached && Date.now() < cached.expiresAt) {
@@ -324,11 +340,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
       timeoutMs: LONG_TIMEOUT_MS,
+      invalidatePrefixes: [`/api/sessions/${sessionId}/flashcards`],
     }),
   updateFlashcard: (cardId, status) =>
     request(`/api/flashcards/${cardId}`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
+      invalidatePrefixes: ['/flashcards'],
     }),
   generateQuizzes: (sessionId, payload = {}) =>
     request(`/api/sessions/${sessionId}/quizzes/generate`, {
@@ -343,18 +361,25 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
       timeoutMs: LONG_TIMEOUT_MS,
+      invalidatePrefixes: [`/api/sessions/${sessionId}/notes`],
     }),
   createNote: (sessionId, payload) =>
     request(`/api/sessions/${sessionId}/notes`, {
       method: 'POST',
       body: JSON.stringify(payload),
+      invalidatePrefixes: [`/api/sessions/${sessionId}/notes`],
     }),
   updateNote: (noteId, payload) =>
     request(`/api/notes/${noteId}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+      invalidatePrefixes: ['/notes'],
     }),
-  deleteNote: (noteId) => request(`/api/notes/${noteId}`, { method: 'DELETE' }),
+  deleteNote: (noteId) =>
+    request(`/api/notes/${noteId}`, {
+      method: 'DELETE',
+      invalidatePrefixes: ['/notes'],
+    }),
 
   // Study Plan (Phase 4)
   getStudyPlan: (sessionId) =>
@@ -363,9 +388,14 @@ export const api = {
     request(`/api/sessions/${sessionId}/plan`, {
       method: 'POST',
       body: JSON.stringify(payload),
+      invalidatePrefixes: [`/api/sessions/${sessionId}/plan`],
     }),
   togglePlanTask: (taskId, payload) =>
-    request(`/api/plan/tasks/${taskId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+    request(`/api/plan/tasks/${taskId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+      invalidatePrefixes: ['/plan'],
+    }),
 
   // Voice Viva (Phase 4)
   getVivaQuestion: (payload) =>

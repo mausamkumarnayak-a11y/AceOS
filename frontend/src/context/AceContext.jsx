@@ -72,6 +72,17 @@ function clone(obj) {
   return JSON.parse(JSON.stringify(obj))
 }
 
+function migrateLegacySessionStorage() {
+  if (typeof window === 'undefined') return
+  for (const key of [SESSION_KEY, RUN_KEY, MODE_KEY]) {
+    const legacyValue = localStorage.getItem(key)
+    if (!sessionStorage.getItem(key) && legacyValue) {
+      sessionStorage.setItem(key, legacyValue)
+    }
+    localStorage.removeItem(key)
+  }
+}
+
 function mapRunEventToTimeline(evt) {
   const statusMap = {
     OK: 'OK',
@@ -121,6 +132,8 @@ export function normalizeRunPayload(runData) {
 }
 
 export function AceProvider({ children }) {
+  migrateLegacySessionStorage()
+
   const [mode, setMode] = useState(() => sessionStorage.getItem(MODE_KEY) || 'live')
   const [activeSessionId, setActiveSessionId] = useState(
     () => sessionStorage.getItem(SESSION_KEY) || null
