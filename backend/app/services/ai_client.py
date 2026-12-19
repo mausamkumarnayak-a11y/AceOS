@@ -1,7 +1,9 @@
 """NVIDIA Nemotron OpenAI-compatible client wrapper for structured JSON outputs."""
 
 import json
+import logging
 import re
+import time
 from typing import Any
 
 from openai import (
@@ -89,16 +91,30 @@ def _request_completion(
     }
     if use_json_format:
         kwargs["response_format"] = {"type": "json_object"}
+    if settings.ai_reasoning_effort:
+        kwargs["reasoning_effort"] = settings.ai_reasoning_effort
 
+    started = time.monotonic()
     try:
         response = client.chat.completions.create(**kwargs)
     except BadRequestError as exc:
-        # Some NVIDIA-hosted models do not accept response_format={"type": "json_object"}.
-        if use_json_format:
-            kwargs.pop("response_format", None)
+        # Some providers/models reject optional parameters (response_format, reasoning_effort).
+        optional_keys = [k for k in ("response_format", "reasoning_effort") if k in kwargs]
+        if optional_keys:
+            for key in optional_keys:
+                kwargs.pop(key, None)
             response = client.chat.completions.create(**kwargs)
         else:
             raise AIClientError("bad_request", f"Model rejected request (status {exc.status_code}).") from exc
+
+    elapsed = time.monotonic() - started
+    if elapsed > 8:
+        logging.getLogger("aceos.ai").warning(
+            "Slow AI call: %.1fs (model=%s, max_tokens=%s)",
+            elapsed,
+            settings.nemotron_model,
+            kwargs.get("max_tokens"),
+        )
 
     if not response.choices:
         raise AIClientError("empty_response", "AI provider returned no completion choices.")

@@ -3,7 +3,9 @@
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import logging
 import sqlite3
+import time
 from typing import Any
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -24,6 +26,23 @@ from .reporter import run_reporter_agent
 from .state import ResearchState
 from .syllabus_analyzer import run_syllabus_analyzer_agent
 from .verifier import run_verifier_agent
+
+
+def _timed(name: str, fn):
+    """Log a warning when a research step is slow, so bottlenecks show up in Render logs."""
+
+    def wrapper(state):
+        started = time.monotonic()
+        try:
+            return fn(state)
+        finally:
+            elapsed = time.monotonic() - started
+            if elapsed > 5:
+                logging.getLogger("aceos.research").warning(
+                    "Research step '%s' took %.1fs", name, elapsed
+                )
+
+    return wrapper
 
 
 def build_research_graph(db: Session, settings: Settings, checkpointer: BaseCheckpointSaver):
@@ -120,13 +139,13 @@ def build_research_graph(db: Session, settings: Settings, checkpointer: BaseChec
         return _router
 
     builder = StateGraph(ResearchState)
-    builder.add_node("planner", planner_node)
+    builder.add_node("planner", _timed("planner", planner_node))
     builder.add_node("human_approval", human_approval_node)
-    builder.add_node("parallel_research", parallel_research_node)
-    builder.add_node("pattern_analyzer", pattern_analyzer_node)
-    builder.add_node("predictor", predictor_node)
-    builder.add_node("verifier", verifier_node)
-    builder.add_node("reporter", reporter_node)
+    builder.add_node("parallel_research", _timed("parallel_research", parallel_research_node))
+    builder.add_node("pattern_analyzer", _timed("pattern_analyzer", pattern_analyzer_node))
+    builder.add_node("predictor", _timed("predictor", predictor_node))
+    builder.add_node("verifier", _timed("verifier", verifier_node))
+    builder.add_node("reporter", _timed("reporter", reporter_node))
 
     builder.add_edge(START, "planner")
     builder.add_edge("planner", "human_approval")

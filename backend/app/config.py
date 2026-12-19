@@ -108,6 +108,9 @@ class Settings(BaseModel):
     ai_temperature: float = 0.6
     ai_max_tokens: int = 4000
     ai_use_json_response_format: bool = False
+    # Optional: "minimal" / "low" / "medium" / "high". Empty = provider default.
+    # Lower values make thinking models (e.g. Gemini) answer faster.
+    ai_reasoning_effort: str = ""
     yt_proxy_user: str = ""
     yt_proxy_pass: str = ""
 
@@ -157,6 +160,7 @@ def get_settings() -> Settings:
         ai_use_json_response_format=_parse_bool(
             os.getenv("AI_USE_JSON_RESPONSE_FORMAT"), default=False
         ),
+        ai_reasoning_effort=os.getenv("AI_REASONING_EFFORT", "").strip().lower(),
         yt_proxy_user=os.getenv("YT_PROXY_USER", "").strip(),
         yt_proxy_pass=os.getenv("YT_PROXY_PASS", "").strip(),
     )

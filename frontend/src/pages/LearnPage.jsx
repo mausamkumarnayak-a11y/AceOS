@@ -27,6 +27,9 @@ const EXPLAIN_MODES = [
   { id: 'real_world', label: 'Real-world' },
 ]
 
+// Lives outside the component so explanations survive navigating to another page and back.
+const explainCacheRef = { current: {} }
+
 export function LearnPage() {
   const {
     mode,
@@ -47,7 +50,6 @@ export function LearnPage() {
   const [liveConcept, setLiveConcept] = useState(null)
   const [loadingExplain, setLoadingExplain] = useState(false)
   const [learnError, setLearnError] = useState('')
-  const explainCacheRef = useRef({})
   const activeExplainReqRef = useRef('')
 
   const concept =

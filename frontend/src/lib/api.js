@@ -9,7 +9,7 @@ const inflightGets = new Map()
 const readCache = new Map()
 const inflightExplains = new Map()
 const explainCache = new Map()
-const EXPLAIN_CACHE_TTL_MS = 300000
+const EXPLAIN_CACHE_TTL_MS = 3600000
 
 function getCachedRead(key) {
   const entry = readCache.get(key)
@@ -268,7 +268,7 @@ export const api = {
   approveAction: (runId, decision) =>
     request(`/api/runs/${runId}/approve`, { method: 'POST', body: JSON.stringify(decision) }),
   stopRun: (runId) => request(`/api/runs/${runId}/stop`, { method: 'POST' }),
-  getReport: (runId) => request(`/api/runs/${runId}/report`, { cacheTtlMs: 15000 }),
+  getReport: (runId) => request(`/api/runs/${runId}/report`, { cacheTtlMs: 300000 }),
   flagClaim: (runId, payload) =>
     request(`/api/runs/${runId}/citations/flag`, {
       method: 'POST',
@@ -318,7 +318,7 @@ export const api = {
       timeoutMs: LONG_TIMEOUT_MS,
     }),
   listFlashcards: (sessionId) =>
-    request(`/api/sessions/${sessionId}/flashcards`, { cacheTtlMs: 15000 }),
+    request(`/api/sessions/${sessionId}/flashcards`, { cacheTtlMs: 300000 }),
   generateFlashcards: (sessionId, payload = {}) =>
     request(`/api/sessions/${sessionId}/flashcards/generate`, {
       method: 'POST',
@@ -337,7 +337,7 @@ export const api = {
       timeoutMs: LONG_TIMEOUT_MS,
     }),
   listNotes: (sessionId) =>
-    request(`/api/sessions/${sessionId}/notes`, { cacheTtlMs: 15000 }),
+    request(`/api/sessions/${sessionId}/notes`, { cacheTtlMs: 300000 }),
   generateNotes: (sessionId, payload = {}) =>
     request(`/api/sessions/${sessionId}/notes/generate`, {
       method: 'POST',
@@ -358,7 +358,7 @@ export const api = {
 
   // Study Plan (Phase 4)
   getStudyPlan: (sessionId) =>
-    request(`/api/sessions/${sessionId}/plan`, { cacheTtlMs: 15000 }),
+    request(`/api/sessions/${sessionId}/plan`, { cacheTtlMs: 60000 }),
   regeneratePlan: (sessionId, payload) =>
     request(`/api/sessions/${sessionId}/plan`, {
       method: 'POST',
@@ -387,6 +387,6 @@ export const api = {
   // Progress Analytics (Phase 4)
   getProgress: (sessionId, period = '4w') =>
     request(`/api/progress/${sessionId}?period=${encodeURIComponent(period)}`, {
-      cacheTtlMs: 15000,
+      cacheTtlMs: 60000,
     }),
 }

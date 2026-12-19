@@ -121,22 +121,22 @@ export function normalizeRunPayload(runData) {
 }
 
 export function AceProvider({ children }) {
-  const [mode, setMode] = useState(() => localStorage.getItem(MODE_KEY) || 'live')
+  const [mode, setMode] = useState(() => sessionStorage.getItem(MODE_KEY) || 'live')
   const [activeSessionId, setActiveSessionId] = useState(
-    () => localStorage.getItem(SESSION_KEY) || null
+    () => sessionStorage.getItem(SESSION_KEY) || null
   )
   const [activeRunId, setActiveRunId] = useState(
-    () => localStorage.getItem(RUN_KEY) || null
+    () => sessionStorage.getItem(RUN_KEY) || null
   )
 
   const isExplicitSample =
-    typeof window !== 'undefined' && localStorage.getItem(MODE_KEY) === 'sample'
+    typeof window !== 'undefined' && sessionStorage.getItem(MODE_KEY) === 'sample'
 
   const [session, setSession] = useState(() =>
     isExplicitSample
       ? clone(SAMPLE_DATA.session)
       : {
-          id: localStorage.getItem(SESSION_KEY) || 'new',
+          id: sessionStorage.getItem(SESSION_KEY) || 'new',
           subject: '',
           examDate: '2026-12-30',
           daysToExam: 12,
@@ -174,7 +174,7 @@ export function AceProvider({ children }) {
   const [flaggedClaims, setFlaggedClaims] = useState([])
   const [sampleModalOpen, setSampleModalOpen] = useState(false)
   const [bootingSession, setBootingSession] = useState(
-    () => !isExplicitSample && Boolean(localStorage.getItem(SESSION_KEY))
+    () => !isExplicitSample && Boolean(sessionStorage.getItem(SESSION_KEY))
   )
 
   const [drawer, setDrawer] = useState({
@@ -188,11 +188,11 @@ export function AceProvider({ children }) {
 
   // Persist live IDs cleanly
   useEffect(() => {
-    localStorage.setItem(MODE_KEY, mode)
-    if (activeSessionId) localStorage.setItem(SESSION_KEY, activeSessionId)
-    else localStorage.removeItem(SESSION_KEY)
-    if (activeRunId) localStorage.setItem(RUN_KEY, activeRunId)
-    else localStorage.removeItem(RUN_KEY)
+    sessionStorage.setItem(MODE_KEY, mode)
+    if (activeSessionId) sessionStorage.setItem(SESSION_KEY, activeSessionId)
+    else sessionStorage.removeItem(SESSION_KEY)
+    if (activeRunId) sessionStorage.setItem(RUN_KEY, activeRunId)
+    else sessionStorage.removeItem(RUN_KEY)
   }, [mode, activeSessionId, activeRunId])
 
   // Boot: restore live session if saved, otherwise load /api/sample
