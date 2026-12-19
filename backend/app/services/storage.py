@@ -22,6 +22,8 @@ ALLOWED_EXTENSIONS: dict[str, set[str]] = {
         "application/octet-stream",
     },
     ".txt": {"text/plain", "application/octet-stream"},
+    ".srt": {"application/x-subrip", "text/srt", "text/plain", "application/octet-stream"},
+    ".vtt": {"text/vtt", "text/plain", "application/octet-stream"},
     ".png": {"image/png"},
     ".jpg": {"image/jpeg"},
     ".jpeg": {"image/jpeg"},
@@ -92,11 +94,11 @@ def _verify_magic_bytes(extension: str, content: bytes) -> None:
     elif extension in {".jpg", ".jpeg"}:
         if not head.startswith(b"\xff\xd8\xff"):
             raise FileValidationError("File content does not match JPEG format.")
-    elif extension == ".txt":
-        # Reject binary files disguised as .txt (check for null bytes outside UTF-16 BOM)
+    elif extension in {".txt", ".srt", ".vtt"}:
+        # Reject binary files disguised as text (check for null bytes outside UTF-16 BOM)
         is_utf16_bom = head.startswith((b"\xff\xfe", b"\xfe\xff"))
         if not is_utf16_bom and b"\x00" in content[:4096]:
-            raise FileValidationError("Binary content is not allowed in TXT files.")
+            raise FileValidationError(f"Binary content is not allowed in {extension.upper()} files.")
     elif extension == ".wav":
         if not (len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WAVE"):
             raise FileValidationError("File content does not match WAV format.")

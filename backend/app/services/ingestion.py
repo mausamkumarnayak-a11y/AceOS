@@ -10,6 +10,7 @@ from ..models import Document, DocumentChunk, StudySession
 from .chunker import chunk_segments
 from .extractors.audio_extractor import extract_audio
 from .extractors.base import ExtractionError, ExtractionResult
+from .extractors.caption_extractor import extract_captions
 from .extractors.docx_extractor import extract_docx
 from .extractors.image_extractor import extract_image
 from .extractors.pdf_extractor import extract_pdf
@@ -30,7 +31,7 @@ def _infer_document_kind(filename: str, extension: str) -> str:
         return "audio"
     if extension in {".mp4", ".mov"}:
         return "video"
-    if extension in {".pptx", ".docx", ".txt"} and "paper" not in lower:
+    if extension in {".pptx", ".docx", ".txt", ".srt", ".vtt"} and "paper" not in lower:
         return "note"
     return "paper"
 
@@ -49,6 +50,8 @@ def _dispatch_extractor(
         return extract_pptx(file_path)
     if extension == ".txt":
         return extract_txt(file_path)
+    if extension in {".srt", ".vtt"}:
+        return extract_captions(file_path, extension)
     if extension in {".png", ".jpg", ".jpeg"}:
         return extract_image(file_path, settings)
     if extension in {".mp3", ".wav", ".m4a"}:

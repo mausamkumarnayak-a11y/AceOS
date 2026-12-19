@@ -249,7 +249,9 @@ def _extract_youtube_url(
 
         if not transcript_text:
             raise ExtractionError(
-                "YouTube video transcript/captions are unavailable for this video, so its spoken content could not be accessed.",
+                "YouTube video transcript/captions are unavailable for this video, so its spoken content could not be accessed. "
+                "Instead, copy the transcript (video description > Show transcript) and use 'Paste a transcript', "
+                "or upload the .srt/.vtt caption file.",
                 status_code=422,
             )
 
