@@ -28,21 +28,28 @@ export function AddSourcesPage() {
   const [addingLink, setAddingLink] = useState(false)
   const [deletingId, setDeletingId] = useState(null)
   const [savingNext, setSavingNext] = useState(false)
+  const [pasteTitle, setPasteTitle] = useState('')
+  const [pasteText, setPasteText] = useState('')
+  const [pasteError, setPasteError] = useState('')
+  const [pasteSuccess, setPasteSuccess] = useState('')
 
   const sources = session.sources || []
 
-  const addFiles = async (fileList) => {
+  // Returns true when at least the upload request succeeded.
+  // opts.onError lets a caller show errors somewhere other than the drop zone.
+  const addFiles = async (fileList, opts = {}) => {
+    const onError = opts.onError || setUploadError
     setValidationError('')
     setUploadError('')
     setUploadSuccess('')
     const incoming = Array.from(fileList || [])
-    if (incoming.length === 0) return
+    if (incoming.length === 0) return false
 
     const currentCount = mode === 'sample' ? 0 : sources.length
     const remaining = MAX_SOURCES - currentCount
     if (remaining <= 0) {
       setValidationError(`Maximum of ${MAX_SOURCES} sources reached.`)
-      return
+      return false
     }
 
     setUploading(true)
@@ -67,15 +74,41 @@ export function AddSourcesPage() {
         id: sid,
         sources: [...(mode === 'sample' ? [] : prev.sources || []), ...added],
       }))
-      if (added.length > 0) {
+      if (added.length > 0 && !opts.silentSuccess) {
         setUploadSuccess(
           `Uploaded and extracted ${added.length} file${added.length === 1 ? '' : 's'}.`
         )
       }
+      return true
     } catch (err) {
-      setUploadError(err?.message || 'Could not upload and extract file.')
+      onError(err?.message || 'Could not upload and extract file.')
+      return false
     } finally {
       setUploading(false)
+    }
+  }
+
+  // A pasted transcript is sent through the normal upload path as a .txt file.
+  const handleAddTranscript = async () => {
+    setPasteError('')
+    setPasteSuccess('')
+    const text = pasteText.trim()
+    if (text.length < 30) {
+      setPasteError('Paste the transcript text first (at least a few sentences).')
+      return
+    }
+    const safeTitle =
+      pasteTitle
+        .replace(/[^A-Za-z0-9 _-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80) || 'Pasted transcript'
+    const file = new File([text], `${safeTitle}.txt`, { type: 'text/plain' })
+    const ok = await addFiles([file], { onError: setPasteError, silentSuccess: true })
+    if (ok) {
+      setPasteText('')
+      setPasteTitle('')
+      setPasteSuccess('Transcript added as a source.')
     }
   }
 
@@ -331,7 +364,8 @@ export function AddSourcesPage() {
               {uploading ? 'Extracting text from files...' : 'Drop files here or browse'}
             </h2>
             <p className="mt-1.5 text-sm text-text-muted">
-              PDF, Word, PowerPoint, TXT, images, audio, video. Up to {MAX_SOURCES} files.
+              PDF, Word, PowerPoint, TXT, captions (.srt, .vtt), images, audio, video. Up to{' '}
+              {MAX_SOURCES} files.
             </p>
             <input
               ref={fileInputRef}
@@ -403,6 +437,58 @@ export function AddSourcesPage() {
             <p className="text-xs text-text-muted">
               Google Docs, news articles, Wikipedia, YouTube
             </p>
+          </section>
+
+          <section className="rounded-2xl border border-border bg-surface p-5 space-y-3">
+            <label
+              htmlFor="paste-transcript"
+              className="block text-sm font-semibold text-text"
+            >
+              Paste a transcript
+            </label>
+            <p className="text-xs text-text-muted">
+              Video link not working? On YouTube, open the description, choose
+              &ldquo;Show transcript&rdquo;, copy the text, and paste it here. You can also
+              upload a .srt or .vtt caption file above.
+            </p>
+            <input
+              id="transcript-title"
+              type="text"
+              value={pasteTitle}
+              maxLength={80}
+              onChange={(e) => setPasteTitle(e.target.value)}
+              placeholder="Title (optional), e.g. Lecture 3 Hashing"
+              aria-label="Transcript title"
+              className="w-full min-h-[44px] rounded-xl border border-border-input bg-surface-2 px-3.5 py-2 text-sm text-text placeholder:text-text-muted"
+            />
+            <textarea
+              id="paste-transcript"
+              rows={5}
+              value={pasteText}
+              onChange={(e) => {
+                setPasteText(e.target.value)
+                setPasteError('')
+                setPasteSuccess('')
+              }}
+              placeholder="Paste the video transcript or any lecture text here"
+              className="w-full rounded-xl border border-border-input bg-surface-2 px-3.5 py-3 text-sm text-text placeholder:text-text-muted resize-y"
+            />
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={handleAddTranscript}
+              className="min-h-[44px] rounded-xl bg-accent px-5 py-2 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-60 transition cursor-pointer"
+            >
+              {uploading ? 'Adding...' : 'Add transcript'}
+            </button>
+            {pasteError && (
+              <p role="alert" className="text-xs font-medium text-danger">
+                {pasteError}
+              </p>
+            )}
+            {pasteSuccess && !pasteError && (
+              <p className="text-xs font-medium text-success-text">{pasteSuccess}</p>
+            )}
           </section>
 
           <section className="rounded-2xl border border-border bg-surface p-5 space-y-3">
