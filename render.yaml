@@ -27,5 +27,9 @@ services:
         value: /var/data/aceos_checkpoints.db
       - key: NVIDIA_API_KEY
         sync: false
+      - key: YT_PROXY_USER
+        sync: false
+      - key: YT_PROXY_PASS
+        sync: false
       - key: NEMOTRON_MODEL
         value: nvidia/llama-3.1-nemotron-70b-instruct

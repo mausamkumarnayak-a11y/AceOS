@@ -1,6 +1,7 @@
 """SSRF-protected website and YouTube URL fetcher and readable content extractor."""
 
 import ipaddress
+import logging
 import re
 import socket
 from urllib.parse import parse_qs, urljoin, urlparse
@@ -160,15 +161,22 @@ def _extract_youtube_video_id(raw_url: str) -> str | None:
     return None
 
 
-def _fetch_youtube_transcript_text(video_id: str) -> tuple[str | None, str | None]:
+def _fetch_youtube_transcript_text(video_id, settings=None):
     """Return (transcript_text, language_code) using youtube-transcript-api if available."""
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
+        from youtube_transcript_api.proxies import WebshareProxyConfig
     except ImportError:
         return None, None
 
     try:
-        api = YouTubeTranscriptApi()
+        proxy = None
+        if settings and settings.yt_proxy_user:
+            proxy = WebshareProxyConfig(
+                proxy_username=settings.yt_proxy_user,
+                proxy_password=settings.yt_proxy_pass,
+            )
+        api = YouTubeTranscriptApi(proxy_config=proxy)
         fetched = None
         try:
             fetched = api.fetch(video_id, languages=["en", "en-US", "en-GB", "hi"])
@@ -198,7 +206,10 @@ def _fetch_youtube_transcript_text(video_id: str) -> tuple[str | None, str | Non
             return None, None
         lang = getattr(fetched, "language_code", None) or getattr(fetched, "language", None)
         return "\n".join(lines), (str(lang) if lang else None)
-    except Exception:
+    except Exception as exc:
+        logging.getLogger("aceos.youtube").warning(
+            "YouTube transcript fetch failed (%s)", type(exc).__name__
+        )
         return None, None
 
 
@@ -234,7 +245,7 @@ def _extract_youtube_url(
         except Exception:
             pass
 
-        transcript_text, lang_code = _fetch_youtube_transcript_text(video_id)
+        transcript_text, lang_code = _fetch_youtube_transcript_text(video_id, settings)
 
         if not transcript_text:
             raise ExtractionError(
