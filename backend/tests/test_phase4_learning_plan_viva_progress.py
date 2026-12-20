@@ -111,7 +111,8 @@ def test_learn_flashcards_quizzes_and_notes_with_mocked_and_fallback_ai(tmp_path
             assert exp.status_code == 200
             body = exp.json()
             assert body["title"] == "AVL rotations"
-            assert body["realWorldExample"]["isIllustrative"] is True
+            assert body["realWorldExample"] is None  # no fake example when AI is unavailable
+            assert body["sourceMode"] == "files"
             assert len(body["citations"]) >= 1
 
         # Check yourself: wrong with high confidence -> Overconfidence
@@ -514,7 +515,7 @@ def test_topic_only_prompt_decoding_generates_report_and_learn_content(tmp_path:
         body = explain.json()
         assert body["title"]
         assert body["oneLine"]
-        assert body["realWorldExample"]["text"]
+        assert body["sourceMode"] in {"files", "ai_guide"}
         assert len(body["citations"]) >= 1
     finally:
         engine.dispose()

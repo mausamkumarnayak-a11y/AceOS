@@ -96,7 +96,9 @@ def explain_concept(
         .first()
     )
     exam_link = "From your uploaded syllabus & notes"
-    if latest_report and latest_report.predicted_questions_json:
+    if bundle.source_mode == "ai_guide":
+        exam_link = "AI study guide (not taken from your files)"
+    if bundle.source_mode == "files" and latest_report and latest_report.predicted_questions_json:
         for pq in latest_report.predicted_questions_json:
             if concept.lower().split()[0] in str(pq.get("question", "")).lower() or concept.lower().split()[0] in str(pq.get("topic", "")).lower():
                 marks_txt = f", {pq['suggestedMarks']} marks" if pq.get("suggestedMarks") else ""
@@ -109,13 +111,8 @@ def explain_concept(
 
     one_line = ""
     detailed_explanation = ""
-    real_world_example = {
-        "isIllustrative": True,
-        "text": (
-            f"Think of {concept} as an everyday system that keeps growing information organized "
-            f"so lookups and decisions stay predictable even as volume increases."
-        ),
-    }
+    real_world_example: dict | None = None  # only set when the AI actually wrote one
+    source_mode = bundle.source_mode
     applications: list[dict] = []
     check_yourself: dict = {}
 
@@ -185,8 +182,9 @@ def explain_concept(
             detailed_explanation = "\n\n".join(ev.snippet[:320] for ev in hits[:2])
         else:
             one_line = (
-                f"No uploaded files cover '{concept}' yet. Upload notes or past papers for "
-                f"source-cited explanations."
+                f"Couldn't build study material for '{concept}'. None of your uploaded files "
+                f"mention it, and the AI study guide isn't available right now. Try again in a "
+                f"moment, or upload notes that cover this topic."
             )
             detailed_explanation = one_line
 
@@ -212,8 +210,8 @@ def explain_concept(
             "question": f"Which statement best reflects {concept} based on your study material?",
             "options": [
                 correct_opt,
-                f"{concept} ignores constraints and requires O(n^3) brute-force scans",
-                "None of the uploaded materials cover this topic",
+                f"{concept} has nothing to do with the material you are studying",
+                "None of the study material covers this topic",
             ],
             "correctIndex": 0,
             "explanation": (
@@ -234,6 +232,7 @@ def explain_concept(
         "oneLine": one_line,
         "detailedExplanation": detailed_explanation,
         "realWorldExample": real_world_example,
+        "sourceMode": source_mode,
         "applications": applications,
         "checkYourself": check_yourself,
         "citations": citations,
@@ -573,7 +572,10 @@ def generate_quizzes(
             pass
 
     if not items:
-        for idx, ev in enumerate(hits[:count], start=1):
+        # Offline fallback: reuse the real matching chunks (varying the question format)
+        # rather than padding with unrelated material.
+        for idx in range(1, (count if hits else 0) + 1):
+            ev = hits[(idx - 1) % len(hits)]
             snippet_line = ev.snippet.splitlines()[0].strip()[:120]
             q_topic = topic or ev.question_number or ev.source_title
             mod = idx % 3
@@ -617,8 +619,8 @@ def generate_quizzes(
                         "question": f"Which statement is supported by {ev.source_title} (page {ev.page_number or 1})?",
                         "options": [
                             snippet_line,
-                            "This topic requires exponential O(2^n) memory in all standard cases",
-                            "Not covered anywhere in the uploaded syllabus or papers",
+                            "The source says the opposite of this statement",
+                            "This is not mentioned in the source at all",
                         ],
                         "correct_answer": snippet_line,
                         "explanation": f"Verified against {ev.source_title} (page {ev.page_number or 1}).",

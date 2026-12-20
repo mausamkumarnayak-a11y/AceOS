@@ -86,20 +86,9 @@ export function LearnPage() {
   const [editNoteForm, setEditNoteForm] = useState({ title: '', summary: '' })
   const [toolLoading, setToolLoading] = useState(false)
 
-  const sourceRevision = JSON.stringify(
-    (session.sources || [])
-      .map((source) => [
-        source.id || '',
-        source.name || '',
-        source.url || '',
-        source.chunkCount ?? '',
-        source.accessedAt || '',
-      ])
-  )
-
   const loadLiveExplanation = async (targetConcept, nextMode = explainMode, nextLevel = explainLevel) => {
     if (mode !== 'live' || !activeSessionId) return
-    const key = `${activeSessionId}::${sourceRevision}::${String(targetConcept).trim().toLowerCase()}::${nextMode}::${nextLevel}`
+    const key = `${activeSessionId}::${String(targetConcept).trim().toLowerCase()}::${nextMode}::${nextLevel}`
     const cached = explainCacheRef.current[key]
     if (cached) {
       setLiveConcept(cached)
@@ -117,7 +106,6 @@ export function LearnPage() {
         concept: targetConcept,
         mode: nextMode,
         level: nextLevel,
-        source_revision: sourceRevision,
       })
       explainCacheRef.current[key] = res
       setLiveConcept(res)
@@ -442,12 +430,18 @@ export function LearnPage() {
           {mode === 'live' && (
             <span
               className={`inline-flex min-h-[28px] items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                concept.ai_generated
-                  ? 'bg-accent-tint text-accent-deep'
-                  : 'bg-neutral-tint text-neutral-text'
+                concept.sourceMode === 'ai_guide'
+                  ? 'bg-neutral-tint text-neutral-text'
+                  : concept.ai_generated
+                    ? 'bg-accent-tint text-accent-deep'
+                    : 'bg-neutral-tint text-neutral-text'
               }`}
             >
-              {concept.ai_generated ? 'AI-synthesized' : 'Source-excerpt fallback'}
+              {concept.sourceMode === 'ai_guide'
+                ? 'AI study guide · not from your files'
+                : concept.ai_generated
+                  ? 'AI-synthesized'
+                  : 'Source-excerpt fallback'}
             </span>
           )}
           <CitationChip
@@ -604,7 +598,7 @@ export function LearnPage() {
                 </h2>
                 {liveConcept && (
                   <span className="inline-flex items-center rounded-full bg-neutral-tint px-2.5 py-0.5 text-[11px] font-medium text-neutral-text">
-                    {liveConcept.ai_generated ? 'AI synthesis + sources' : 'Source excerpt'}
+                    {liveConcept.sourceMode === 'ai_guide' ? 'AI study guide' : liveConcept.ai_generated ? 'AI synthesis + sources' : 'Source excerpt'}
                   </span>
                 )}
               </div>

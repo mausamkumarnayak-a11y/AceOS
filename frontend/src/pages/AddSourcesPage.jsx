@@ -10,6 +10,7 @@ export function AddSourcesPage() {
   const navigate = useNavigate()
   const {
     mode,
+    isDemoSession,
     activeSessionId,
     ensureLiveSession,
     startFreshSession,
@@ -262,6 +263,25 @@ export function AddSourcesPage() {
           New session
         </button>
       </header>
+
+      {isDemoSession && (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-2xl border border-border bg-neutral-tint p-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p className="text-sm text-text">
+            <span className="font-semibold">You are viewing the demo (Data Structures sample files).</span>{' '}
+            Your own subject and files are not part of it. Start your own session to study something else.
+          </p>
+          <button
+            type="button"
+            onClick={startFreshSession}
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white hover:opacity-90 transition cursor-pointer"
+          >
+            Start my own session
+          </button>
+        </div>
+      )}
 
       {/* Compact session metadata fields */}
       <section

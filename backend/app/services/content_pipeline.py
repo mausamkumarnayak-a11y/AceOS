@@ -8,8 +8,16 @@ from sqlalchemy.orm import Session
 
 from ..config import Settings
 from ..models import StudySession
-from .retrieval import KeywordRetriever, RetrievalFilters, RetrievedEvidence
-from .topic_guide import decode_topic_intent, ensure_topic_guide_chunks
+from .retrieval import (
+    BROAD_FALLBACK_SCORE,
+    KeywordRetriever,
+    RetrievalFilters,
+    RetrievedEvidence,
+    keyword_coverage,
+)
+from .topic_guide import decode_topic_intent, ensure_topic_guide_chunks, ensure_topic_guide_for
+
+MIN_TOPIC_COVERAGE = 0.5
 
 _HEADING_RE = re.compile(r"^(?:Unit\s+\d+:|Slide\s+\d+:|#+\s*)(.+)$", re.IGNORECASE)
 _DEF_RE = re.compile(r"\b(?:is defined as|refers to|means|is a|are)\b", re.IGNORECASE)
@@ -31,6 +39,8 @@ class StudyContentBundle:
     content_confidence: float = 0.0
     extraction_status: str = "empty"
     evidence_block: str = ""
+    # "files" = from the student's uploads, "ai_guide" = AI/reference study guide, "none" = nothing found
+    source_mode: str = "none"
 
 
 def _build_citations_and_catalog(
@@ -82,14 +92,34 @@ def extract_study_content(
     ensure_topic_guide_chunks(db, session, settings)
 
     clean_topic = decode_topic_intent(topic, session.subject)
+    subject_topic = decode_topic_intent(session.subject, session.subject)
+    session_wide = not (topic or "").strip() or clean_topic.lower() == subject_topic.lower()
     retriever = KeywordRetriever()
-    hits = retriever.retrieve(
-        db,
-        clean_topic,
-        RetrievalFilters(session_id=session.id),
-        top_k=top_k,
-        allow_broad=allow_broad,
-    )
+    filters = RetrievalFilters(session_id=session.id)
+
+    if session_wide:
+        # "Study everything in this session": broad matching across the session's own sources.
+        hits = retriever.retrieve(db, clean_topic, filters, top_k=top_k, allow_broad=allow_broad)
+    else:
+        # A specific topic must really match something. No filler chunks.
+        candidates = retriever.retrieve(db, clean_topic, filters, top_k=top_k, allow_broad=False)
+        hits = [
+            ev
+            for ev in candidates
+            if ev.score != BROAD_FALLBACK_SCORE
+            and keyword_coverage(clean_topic, ev.snippet, ev.source_title) >= MIN_TOPIC_COVERAGE
+        ]
+        if not hits:
+            # General-knowledge mode: none of the uploaded files cover this topic.
+            guide = ensure_topic_guide_for(db, session, settings, clean_topic)
+            if guide is not None:
+                hits = retriever.retrieve(
+                    db,
+                    clean_topic,
+                    RetrievalFilters(session_id=session.id, document_ids=[guide.id]),
+                    top_k=top_k,
+                    allow_broad=True,
+                )
 
     if not hits:
         return StudyContentBundle(
@@ -144,5 +174,6 @@ def extract_study_content(
         sources_catalog=catalog,
         content_confidence=round(avg_score, 2),
         extraction_status="completed",
+        source_mode="ai_guide" if all(ev.source_kind == "topic" for ev in hits) else "files",
         evidence_block="\n".join(evidence_lines),
     )

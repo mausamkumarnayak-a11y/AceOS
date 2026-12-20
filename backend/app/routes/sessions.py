@@ -1,17 +1,19 @@
 """Study session, file upload, and website URL source routes."""
 
 from pathlib import Path
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import Settings, get_settings
 from ..db import get_db
-from ..models import Document, DocumentChunk, StudySession
+from ..models import Document, DocumentChunk, ResearchReport, ResearchRun, StudySession
 from ..schemas import (
     DocumentResponse,
     SessionCreateRequest,
+    SessionListResponse,
     SessionResponse,
+    SessionSummary,
     SessionSourcesResponse,
     SessionUpdateRequest,
     UploadResponse,
@@ -54,6 +56,75 @@ def create_session(
     return serialize_session(db, session)
 
 
+@router.get("", response_model=SessionListResponse)
+def list_sessions(
+    limit: int = Query(default=50, ge=1, le=100),
+    device_id: str = Depends(require_device_id),
+    db: Session = Depends(get_db),
+) -> SessionListResponse:
+    """List this device's past study sessions (newest activity first) for the History page.
+
+    Empty sessions (no sources, no typed topic, no research run) are left out.
+    """
+    sessions = (
+        db.query(StudySession)
+        .filter(StudySession.device_id == device_id)
+        .order_by(StudySession.updated_at.desc())
+        .limit(limit)
+        .all()
+    )
+    if not sessions:
+        return SessionListResponse(sessions=[])
+
+    ids = [s.id for s in sessions]
+    source_counts = {
+        sid: int(cnt)
+        for sid, cnt in db.query(Document.session_id, func.count(Document.id))
+        .filter(Document.session_id.in_(ids))
+        .group_by(Document.session_id)
+        .all()
+    }
+
+    # Select only light columns: runs carry large JSON event logs we do not need here.
+    latest_run: dict[str, tuple[str, str, object]] = {}
+    for run_id, session_id, status, created_at in (
+        db.query(ResearchRun.id, ResearchRun.session_id, ResearchRun.status, ResearchRun.created_at)
+        .filter(ResearchRun.session_id.in_(ids))
+        .order_by(ResearchRun.created_at.desc())
+        .all()
+    ):
+        latest_run.setdefault(session_id, (run_id, status, created_at))
+
+    run_ids_with_report = {
+        run_id
+        for (run_id,) in db.query(ResearchReport.run_id)
+        .filter(ResearchReport.run_id.in_([r[0] for r in latest_run.values()]))
+        .all()
+    } if latest_run else set()
+
+    summaries: list[SessionSummary] = []
+    for s in sessions:
+        run = latest_run.get(s.id)
+        count = source_counts.get(s.id, 0)
+        if count == 0 and not (s.topic_prompt or "").strip() and run is None:
+            continue
+        summaries.append(
+            SessionSummary(
+                id=s.id,
+                subject=s.subject,
+                topic_prompt=(s.topic_prompt or "")[:300],
+                exam_date=s.exam_date,
+                source_count=count,
+                latest_run_id=run[0] if run else None,
+                latest_run_status=run[1] if run else None,
+                has_report=bool(run and run[0] in run_ids_with_report),
+                created_at=s.created_at,
+                updated_at=s.updated_at,
+            )
+        )
+    return SessionListResponse(sessions=summaries)
+
+
 @router.get("/{session_id}", response_model=SessionResponse)
 def get_session(
     session_id: str,
@@ -92,6 +163,29 @@ def update_session(
     db.commit()
     db.refresh(session)
     return serialize_session(db, session)
+
+
+@router.delete("/{session_id}", status_code=204)
+def delete_session(
+    session_id: str,
+    device_id: str = Depends(require_device_id),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    """Delete a whole study session with its sources, runs, reports, plans and learning data."""
+    session = get_owned_session(db, session_id, device_id)
+    storage_refs = [
+        ref
+        for (ref,) in db.query(Document.storage_ref)
+        .filter(Document.session_id == session.id, Document.storage_ref.isnot(None))
+        .all()
+    ]
+    db.delete(session)
+    db.commit()
+
+    base_dir = Path(settings.upload_dir).resolve()
+    for ref in storage_refs:
+        cleanup_stored_file(base_dir / ref)
 
 
 @router.post("/{session_id}/upload", response_model=UploadResponse, status_code=201)

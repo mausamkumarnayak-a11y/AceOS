@@ -7,6 +7,7 @@ const AceContext = createContext(null)
 const SESSION_KEY = 'aceos_active_session_id'
 const RUN_KEY = 'aceos_active_run_id'
 const MODE_KEY = 'aceos_mode'
+const DEMO_SESSION_KEY = 'aceos_demo_session_id'
 
 const EMPTY_LIVE_TRACE = {
   id: null,
@@ -72,17 +73,6 @@ function clone(obj) {
   return JSON.parse(JSON.stringify(obj))
 }
 
-function migrateLegacySessionStorage() {
-  if (typeof window === 'undefined') return
-  for (const key of [SESSION_KEY, RUN_KEY, MODE_KEY]) {
-    const legacyValue = localStorage.getItem(key)
-    if (!sessionStorage.getItem(key) && legacyValue) {
-      sessionStorage.setItem(key, legacyValue)
-    }
-    localStorage.removeItem(key)
-  }
-}
-
 function mapRunEventToTimeline(evt) {
   const statusMap = {
     OK: 'OK',
@@ -132,12 +122,15 @@ export function normalizeRunPayload(runData) {
 }
 
 export function AceProvider({ children }) {
-  migrateLegacySessionStorage()
-
   const [mode, setMode] = useState(() => sessionStorage.getItem(MODE_KEY) || 'live')
   const [activeSessionId, setActiveSessionId] = useState(
     () => sessionStorage.getItem(SESSION_KEY) || null
   )
+  // Id of the built-in demo (sample-data) session, if this tab created one.
+  const [demoSessionId, setDemoSessionId] = useState(
+    () => sessionStorage.getItem(DEMO_SESSION_KEY) || null
+  )
+  const isDemoSession = Boolean(activeSessionId && demoSessionId === activeSessionId)
   const [activeRunId, setActiveRunId] = useState(
     () => sessionStorage.getItem(RUN_KEY) || null
   )
@@ -206,7 +199,9 @@ export function AceProvider({ children }) {
     else sessionStorage.removeItem(SESSION_KEY)
     if (activeRunId) sessionStorage.setItem(RUN_KEY, activeRunId)
     else sessionStorage.removeItem(RUN_KEY)
-  }, [mode, activeSessionId, activeRunId])
+    if (demoSessionId) sessionStorage.setItem(DEMO_SESSION_KEY, demoSessionId)
+    else sessionStorage.removeItem(DEMO_SESSION_KEY)
+  }, [mode, activeSessionId, activeRunId, demoSessionId])
 
   // Boot: restore live session if saved, otherwise load /api/sample
   useEffect(() => {
@@ -337,7 +332,9 @@ export function AceProvider({ children }) {
 
   const ensureLiveSession = useCallback(
     async (overrides = {}) => {
-      if (mode === 'live' && activeSessionId) {
+      // Never reuse the demo session: it holds the demo files, which would leak into the
+      // student's own subject (e.g. Data Structures papers showing up for Geography).
+      if (mode === 'live' && activeSessionId && !isDemoSession) {
         return activeSessionId
       }
       const created = await api.createSession({
@@ -357,6 +354,7 @@ export function AceProvider({ children }) {
           ],
       })
       setMode('live')
+      setDemoSessionId(null)
       setActiveSessionId(created.id)
       setActiveRunId(null)
       resetLiveDataSlices()
@@ -365,15 +363,16 @@ export function AceProvider({ children }) {
         id: created.id,
         subject: created.subject,
         topicPrompt: created.topic_prompt,
-        sources: overrides.keepSources ? prev.sources : [],
+        sources: overrides.keepSources && !isDemoSession ? prev.sources : [],
       }))
       return created.id
     },
-    [mode, activeSessionId, session, resetLiveDataSlices]
+    [mode, activeSessionId, isDemoSession, session, resetLiveDataSlices]
   )
 
   const startFreshSession = useCallback(() => {
     setMode('live')
+    setDemoSessionId(null)
     setActiveSessionId(null)
     setActiveRunId(null)
     resetLiveDataSlices()
@@ -525,6 +524,7 @@ export function AceProvider({ children }) {
     })
 
     setMode('live')
+    setDemoSessionId(created.id)
     setActiveSessionId(created.id)
     setActiveRunId(runRes.id)
     resetLiveDataSlices()
@@ -630,6 +630,7 @@ export function AceProvider({ children }) {
   }
 
   const value = {
+    isDemoSession,
     mode,
     setMode,
     activeSessionId,

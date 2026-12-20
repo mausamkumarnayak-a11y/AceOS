@@ -19,6 +19,36 @@ def tokenize_keywords(text: str) -> list[str]:
     return [t for t in tokens if len(t) > 1 and t not in STOPWORDS]
 
 
+# Score given to chunks that share NO keyword with the query but are returned anyway
+# when allow_broad=True. Callers that need genuine matches must drop these.
+BROAD_FALLBACK_SCORE = 0.1
+
+
+def keyword_variants(keyword: str) -> list[str]:
+    """The keyword plus simple singular forms, so 'oceans' also finds 'ocean'."""
+    variants = [keyword]
+    if len(keyword) > 4 and keyword.endswith("ies"):
+        variants.append(keyword[:-3] + "y")
+    elif len(keyword) > 4 and keyword.endswith("es"):
+        variants.append(keyword[:-2])
+        variants.append(keyword[:-1])
+    elif len(keyword) > 3 and keyword.endswith("s") and not keyword.endswith("ss"):
+        variants.append(keyword[:-1])
+    return variants
+
+
+def keyword_coverage(query: str, *texts: str | None) -> float:
+    """Fraction (0..1) of the query's keywords that appear in the given texts."""
+    keywords = tokenize_keywords(query)
+    if not keywords:
+        return 1.0
+    haystack = " ".join(t.lower() for t in texts if t)
+    matched = sum(
+        1 for kw in keywords if any(variant in haystack for variant in keyword_variants(kw))
+    )
+    return matched / len(keywords)
+
+
 @dataclass
 class RetrievalFilters:
     session_id: str
@@ -104,15 +134,16 @@ class KeywordRetriever:
             matched_terms = 0
             term_freq = 0.0
             for kw in keywords:
-                occurrences = content_lower.count(kw)
-                title_hits = title_lower.count(kw)
+                variants = keyword_variants(kw)
+                occurrences = max(content_lower.count(v) for v in variants)
+                title_hits = max(title_lower.count(v) for v in variants)
                 if occurrences > 0 or title_hits > 0:
                     matched_terms += 1
                     term_freq += min(occurrences, 5) * 1.0 + min(title_hits, 2) * 1.5
 
             if matched_terms == 0:
                 if allow_broad:
-                    scored.append((0.1, chunk, doc))
+                    scored.append((BROAD_FALLBACK_SCORE, chunk, doc))
                 continue
 
             coverage_ratio = matched_terms / len(keywords)

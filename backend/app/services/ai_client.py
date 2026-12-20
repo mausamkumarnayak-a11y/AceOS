@@ -99,28 +99,13 @@ def _request_completion(
         response = client.chat.completions.create(**kwargs)
     except BadRequestError as exc:
         # Some providers/models reject optional parameters (response_format, reasoning_effort).
-        error_text = " ".join(
-            part for part in (
-                str(exc),
-                str(getattr(exc, "body", "") or ""),
-                str(getattr(exc, "message", "") or ""),
-            )
-            if part
-        ).lower()
-        rejected_key = next(
-            (key for key in ("reasoning_effort", "response_format") if key in kwargs and key in error_text),
-            None,
-        )
-        if rejected_key:
-            kwargs.pop(rejected_key, None)
-            response = client.chat.completions.create(**kwargs)
-        else:
-            optional_keys = [k for k in ("response_format", "reasoning_effort") if k in kwargs]
-            if not optional_keys:
-                raise AIClientError("bad_request", f"Model rejected request (status {exc.status_code}).") from exc
+        optional_keys = [k for k in ("response_format", "reasoning_effort") if k in kwargs]
+        if optional_keys:
             for key in optional_keys:
                 kwargs.pop(key, None)
             response = client.chat.completions.create(**kwargs)
+        else:
+            raise AIClientError("bad_request", f"Model rejected request (status {exc.status_code}).") from exc
 
     elapsed = time.monotonic() - started
     if elapsed > 8:

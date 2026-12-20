@@ -256,6 +256,25 @@ class SessionResponse(BaseModel):
     updated_at: datetime
 
 
+class SessionSummary(BaseModel):
+    """Compact row for the History page (no sources/chunks)."""
+
+    id: str
+    subject: str
+    topic_prompt: str
+    exam_date: str | None = None
+    source_count: int
+    latest_run_id: str | None = None
+    latest_run_status: str | None = None
+    has_report: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+
+class SessionListResponse(BaseModel):
+    sessions: list[SessionSummary] = Field(default_factory=list)
+
+
 class UrlSourceCreateRequest(BaseModel):
     url: str = Field(..., min_length=3, max_length=2048)
     title: str | None = Field(default=None, max_length=255)
@@ -470,7 +489,8 @@ class LearnExplainResponse(BaseModel):
     examLink: str
     oneLine: str
     detailedExplanation: str
-    realWorldExample: dict[str, Any]
+    realWorldExample: dict[str, Any] | None = None
+    sourceMode: str = "files"
     applications: list[dict[str, Any]]
     checkYourself: dict[str, Any]
     citations: list[CitationDetailResponse] = Field(default_factory=list)
