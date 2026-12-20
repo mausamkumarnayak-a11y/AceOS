@@ -84,6 +84,23 @@ def _build_client(settings: Settings) -> OpenAI:
     return client
 
 
+def _error_detail(exc: Exception, settings: Settings) -> str:
+    """Provider's own explanation of an error (e.g. 'model not found'), with the API key removed."""
+    text = ""
+    response = getattr(exc, "response", None)
+    if response is not None:
+        try:
+            text = response.text
+        except Exception:
+            text = ""
+    if not text:
+        text = str(getattr(exc, "message", "") or exc)
+    key = settings.nvidia_api_key or ""
+    if key:
+        text = text.replace(key, "[hidden]")
+    return " ".join(text.split())[:300]
+
+
 def _request_completion(
     client: OpenAI,
     settings: Settings,
@@ -117,14 +134,18 @@ def _request_completion(
     try:
         response = client.chat.completions.create(**kwargs)
     except BadRequestError as exc:
-        # Some providers/models reject optional parameters (response_format, reasoning_effort).
-        optional_keys = [k for k in ("response_format", "reasoning_effort") if k in kwargs]
-        if optional_keys:
-            for key in optional_keys:
-                kwargs.pop(key, None)
+        _LOG.warning("AI provider rejected the request (400): %s", _error_detail(exc, settings))
+        # Retry with a plainer request: no optional parameters, smaller answer, default temperature.
+        for key in ("response_format", "reasoning_effort", "temperature"):
+            kwargs.pop(key, None)
+        kwargs["max_tokens"] = min(int(kwargs["max_tokens"]), 1024)
+        try:
             response = client.chat.completions.create(**kwargs)
-        else:
-            raise AIClientError("bad_request", f"Model rejected request (status {exc.status_code}).") from exc
+        except BadRequestError as exc2:
+            raise AIClientError(
+                "bad_request",
+                f"AI provider rejected the request (HTTP 400): {_error_detail(exc2, settings)}",
+            ) from exc2
 
     elapsed = time.monotonic() - started
     if elapsed > 8:
@@ -215,7 +236,7 @@ def ask_ai_json(
     except APIStatusError as exc:
         raise AIClientError(
             "provider_error",
-            f"AI provider returned an error (HTTP {exc.status_code}): {str(getattr(exc, 'message', ''))[:160]}",
+            f"AI provider returned an error (HTTP {exc.status_code}): {_error_detail(exc, cfg)}",
         ) from exc
 
     try:
