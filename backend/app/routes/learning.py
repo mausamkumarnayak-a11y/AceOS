@@ -138,6 +138,11 @@ def create_flashcards(
         count=body.count,
         settings=settings,
     )
+    if not cards:
+        raise HTTPException(
+            status_code=503,
+            detail="The AI tutor could not write flashcards right now. Please try again in a moment.",
+        )
     return [_serialize_card(c) for c in cards]
 
 
@@ -194,6 +199,11 @@ def create_quiz_questions(
         difficulty=body.difficulty,
         settings=settings,
     )
+    if not items:
+        raise HTTPException(
+            status_code=503,
+            detail="The AI tutor could not write quiz questions right now. Please try again in a moment.",
+        )
     return [QuizQuestionItem(**item) for item in items]
 
 
@@ -304,6 +314,11 @@ def create_short_notes(
         topic=body.topic,
         settings=settings,
     )
+    if not notes:
+        raise HTTPException(
+            status_code=503,
+            detail="The AI tutor could not write notes right now. Please try again in a moment.",
+        )
     return [_serialize_note(n) for n in notes]
 
 

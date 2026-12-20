@@ -51,6 +51,7 @@ def decode_topic_intent(topic_prompt: str | None, subject: str | None = None) ->
     raw = (topic_prompt or "").strip()
     if raw:
         cleaned = _INTENT_PREFIX_RE.sub("", raw).strip(" .?!,;:-")
+        cleaned = re.sub(r"^(?:about|on|regarding|of)\s+", "", cleaned, flags=re.IGNORECASE).strip()
         if cleaned:
             if cleaned == cleaned.lower():
                 cleaned = cleaned.title()
@@ -61,44 +62,6 @@ def decode_topic_intent(topic_prompt: str | None, subject: str | None = None) ->
 
 def guide_title_for(decoded_topic: str) -> str:
     return f"{GUIDE_TITLE_PREFIX}{decoded_topic}"[:255]
-
-
-def _deterministic_topic_units(topic: str) -> list[dict[str, str]]:
-    """Subject-neutral outline used only for empty sessions when no AI/reference is available."""
-    return [
-        {
-            "unit": f"Unit 1: Overview of {topic}",
-            "content": (
-                f"Unit 1: Overview of {topic}\n"
-                f"Key terms, definitions and the big picture of {topic}. "
-                f"Write a short summary in your own words to check your understanding."
-            ),
-        },
-        {
-            "unit": f"Unit 2: Main ideas in {topic}",
-            "content": (
-                f"Unit 2: Main ideas in {topic}\n"
-                f"The central concepts, processes and relationships in {topic}. "
-                f"Q1 (8 marks): Explain the main ideas of {topic} with an example."
-            ),
-        },
-        {
-            "unit": f"Unit 3: Examples and applications of {topic}",
-            "content": (
-                f"Unit 3: Examples and applications of {topic}\n"
-                f"Worked examples, case studies and real situations involving {topic}. "
-                f"Q2 (10 marks): Discuss an example that shows how {topic} works in practice."
-            ),
-        },
-        {
-            "unit": f"Unit 4: Common mistakes and exam questions on {topic}",
-            "content": (
-                f"Unit 4: Common mistakes and exam questions on {topic}\n"
-                f"Frequent misunderstandings and typical exam questions about {topic}. "
-                f"Q3 (10 marks): Compare two key aspects of {topic} and justify your answer."
-            ),
-        },
-    ]
 
 
 def _fetch_trusted_topic_reference(topic: str) -> tuple[str | None, str | None]:
@@ -149,8 +112,10 @@ def _create_topic_guide(
     if settings.nvidia_api_key:
         sys_prompt = (
             "You are AceOS Curriculum Designer. Decode the student's study goal into 4 to 5 "
-            "concise, structured study units that teach the actual subject matter (definitions, "
-            "mechanisms, formulas/syntax, and exam questions). Only state facts you are confident "
+            "structured study units that really TEACH the subject to a student: each summary is a clear "
+            "3 to 5 sentence explanation (definitions, how/why it works, concrete facts and numbers), "
+            "key_points are 3 to 5 specific facts worth memorising, and sample_question is a real "
+            "exam-style question about the subject itself. Only state facts you are confident "
             "are accurate; leave out anything uncertain. "
             "Never generate trivia about authors or metadata. "
             "Return strict JSON: {decoded_topic: string, units: [{title: string, summary: string, "
@@ -189,26 +154,15 @@ def _create_topic_guide(
 
     if not units:
         if trusted_extract:
-            if allow_generic_fallback:
-                units = _deterministic_topic_units(decoded_topic)
-                units.insert(
-                    0,
-                    {
-                        "unit": f"Unit 0: Overview of {decoded_topic}",
-                        "content": f"Unit 0: Overview of {decoded_topic}\n{trusted_extract}",
-                    },
-                )
-            else:
-                units = [
-                    {
-                        "unit": f"Unit 1: Overview of {decoded_topic}",
-                        "content": f"Unit 1: Overview of {decoded_topic}\n{trusted_extract}",
-                    }
-                ]
-        elif allow_generic_fallback:
-            units = _deterministic_topic_units(decoded_topic)
+            # AI unavailable: keep only the real reference text.
+            units = [
+                {
+                    "unit": f"Unit 1: Overview of {decoded_topic}",
+                    "content": f"Unit 1: Overview of {decoded_topic}\n{trusted_extract}",
+                }
+            ]
         else:
-            # Nothing real to teach from: better to say so than to invent filler.
+            # Nothing real to teach from: say so rather than invent filler outlines.
             return None
 
     segments = [

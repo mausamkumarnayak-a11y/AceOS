@@ -170,7 +170,28 @@ def explain_concept(
             pass
 
     if not one_line:
-        if hits:
+        if hits and source_mode == "ai_guide":
+            # AI tutor unavailable: show only real reference text, never the outline headings.
+            body = [
+                ln.strip()
+                for ev in hits
+                for ln in ev.snippet.splitlines()
+                if ln.strip() and not re.match(r"^Unit\s+\d+:", ln.strip())
+            ]
+            if body:
+                one_line = body[0][:240]
+                detailed_explanation = (
+                    "The AI tutor did not respond, so this is the plain reference summary:\n\n"
+                    + "\n".join(body)[:1500]
+                )
+            else:
+                hits = []
+                bundle.source_citations = []
+                citations = []
+                sources_catalog = {}
+        if one_line:
+            pass
+        elif hits:
             lead = hits[0].snippet.splitlines()[0].strip()
             mode_prefix = {
                 "simple": "Core idea: ",
@@ -468,7 +489,7 @@ def generate_flashcards(
         except AIClientError:
             pass
 
-    if not generated_items:
+    if not generated_items and bundle.source_mode != "ai_guide":
         for ev in hits[:count]:
             first_line = ev.snippet.splitlines()[0].strip()
             card_topic = topic or ev.question_number or ev.source_title
@@ -571,7 +592,7 @@ def generate_quizzes(
         except AIClientError:
             pass
 
-    if not items:
+    if not items and bundle.source_mode != "ai_guide":
         # Offline fallback: reuse the real matching chunks (varying the question format)
         # rather than padding with unrelated material.
         for idx in range(1, (count if hits else 0) + 1):
@@ -687,7 +708,7 @@ def generate_short_notes(
         except AIClientError:
             pass
 
-    if not notes_payload:
+    if not notes_payload and bundle.source_mode != "ai_guide":
         grouped: dict[str, list] = {}
         for ev in hits[:6]:
             key = topic or ev.source_title

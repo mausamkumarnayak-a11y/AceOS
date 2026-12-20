@@ -462,11 +462,17 @@ def test_citation_flag_persistence_and_cross_device_protection(tmp_path):
     engine.dispose()
 
 
-def test_topic_only_prompt_decoding_generates_report_and_learn_content(tmp_path: Path) -> None:
+def test_topic_only_prompt_decoding_generates_report_and_learn_content(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.services.topic_guide._fetch_trusted_topic_reference",
+        lambda topic: ("Python is a high-level programming language known for readable syntax.", "https://en.wikipedia.org/wiki/Python_(programming_language)"),
+    )
     from app.services.topic_guide import decode_topic_intent
 
     assert decode_topic_intent("I want to learn python", "Python") == "Python"
     assert decode_topic_intent("teach me dynamic programming", "") == "Dynamic Programming"
+    assert decode_topic_intent("about oceans", "Geography") == "Oceans"
+    assert decode_topic_intent("Explain about Oceans", "Geography") == "Oceans"
 
     client, engine = _build_client(tmp_path)
     headers = {"X-Device-Id": "dev-topic-only"}

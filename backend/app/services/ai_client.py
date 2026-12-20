@@ -19,10 +19,15 @@ from openai import (
 from ..config import Settings, get_settings
 
 
+_LOG = logging.getLogger("aceos.ai")
+
+
 class AIClientError(Exception):
     """Sanitized AI client error safe to surface as structured error metadata."""
 
     def __init__(self, code: str, message: str) -> None:
+        # Always leave a trace in the server logs: callers often catch this and fall back.
+        _LOG.warning("AI call failed (%s): %s", code, message)
         super().__init__(message)
         self.code = code
         self.message = message
@@ -45,6 +50,8 @@ def _parse_json_object(raw_text: str) -> dict[str, Any]:
         raise ValueError("Expected a top-level JSON object.")
     return parsed
 
+
+MIN_COMPLETION_TOKENS = 2500
 
 _CLIENT_CACHE: dict[tuple[str, str, float], OpenAI] = {}
 
@@ -86,13 +93,18 @@ def _request_completion(
             {"role": "user", "content": user_prompt},
         ],
         "temperature": settings.ai_temperature,
-        "max_tokens": max_tokens or settings.ai_max_tokens,
+        # Gemini "thinking" tokens count against max_tokens; a small cap can leave an empty answer.
+        "max_tokens": max(max_tokens or settings.ai_max_tokens, MIN_COMPLETION_TOKENS),
         "timeout": settings.ai_timeout_seconds,
     }
     if use_json_format:
         kwargs["response_format"] = {"type": "json_object"}
-    if settings.ai_reasoning_effort:
-        kwargs["reasoning_effort"] = settings.ai_reasoning_effort
+    effort = settings.ai_reasoning_effort
+    if not effort and "generativelanguage.googleapis.com" in (settings.nvidia_base_url or ""):
+        # Gemini "thinking" models: keep thinking short so the answer is not cut off / slow.
+        effort = "low"
+    if effort:
+        kwargs["reasoning_effort"] = effort
 
     started = time.monotonic()
     try:
@@ -184,7 +196,7 @@ def ask_ai_json(
     except APIStatusError as exc:
         raise AIClientError(
             "provider_error",
-            f"NVIDIA API returned an error (HTTP {exc.status_code}).",
+            f"AI provider returned an error (HTTP {exc.status_code}): {str(getattr(exc, 'message', ''))[:160]}",
         ) from exc
 
     try:

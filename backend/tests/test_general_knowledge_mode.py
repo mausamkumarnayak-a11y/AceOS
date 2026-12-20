@@ -103,3 +103,23 @@ def test_no_material_available_says_so_without_fake_citations(tmp_path, monkeypa
             assert "Couldn't build" in body["oneLine"]
     finally:
         engine.dispose()
+
+
+def test_quiz_is_not_filler_when_ai_is_down_for_a_guide_topic(tmp_path, monkeypatch):
+    client, engine = _build_client(tmp_path, nvidia_api_key="")
+    headers = {"X-Device-Id": "dev-gk4"}
+    monkeypatch.setattr(
+        "app.services.topic_guide._fetch_trusted_topic_reference",
+        lambda t: ("Oceans cover about 71 percent of Earth.", "https://en.wikipedia.org/wiki/Ocean"),
+    )
+    try:
+        with client:
+            sid = _make_session_with_unrelated_docs(client, headers)
+            r = client.post(
+                f"/api/sessions/{sid}/quizzes/generate",
+                headers=headers,
+                json={"topic": "Oceans", "count": 3, "difficulty": "medium"},
+            )
+            assert r.status_code == 503
+    finally:
+        engine.dispose()
