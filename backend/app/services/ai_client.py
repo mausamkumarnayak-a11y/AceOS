@@ -45,7 +45,14 @@ def _strip_think_and_fences(raw_text: str) -> str:
 def _parse_json_object(raw_text: str) -> dict[str, Any]:
     """Parse strict JSON object from model output, raising ValueError if invalid."""
     cleaned = _strip_think_and_fences(raw_text)
-    parsed = json.loads(cleaned)
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        # Some models wrap the JSON in prose: take the outermost {...} block.
+        start, end = cleaned.find("{"), cleaned.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        parsed = json.loads(cleaned[start : end + 1])
     if not isinstance(parsed, dict):
         raise ValueError("Expected a top-level JSON object.")
     return parsed
@@ -143,6 +150,7 @@ def ask_ai_json(
     settings: Settings | None = None,
     client: OpenAI | None = None,
     max_tokens: int | None = None,
+    retry: bool = True,
 ) -> dict[str, Any]:
     """
     Query NVIDIA Nemotron via the OpenAI-compatible API and return a parsed JSON dict.
@@ -162,8 +170,8 @@ def ask_ai_json(
         "Respond with a single valid JSON object only. Do not wrap in prose."
     )
 
-    try:
-        raw_first = _request_completion(
+    def _first_call() -> str:
+        return _request_completion(
             openai_client,
             cfg,
             json_instruction,
@@ -171,12 +179,23 @@ def ask_ai_json(
             use_json_format=cfg.ai_use_json_response_format,
             max_tokens=max_tokens,
         )
+
+    try:
+        try:
+            raw_first = _first_call()
+        except (APITimeoutError, APIConnectionError, RateLimitError) as first_exc:
+            if not retry:
+                raise
+            # One quick retry for temporary problems (slow model, brief rate limit).
+            _LOG.warning("AI call hit %s, retrying once", type(first_exc).__name__)
+            time.sleep(2.0)
+            raw_first = _first_call()
     except AIClientError:
         raise
     except AuthenticationError as exc:
         raise AIClientError(
             "invalid_credentials",
-            "NVIDIA API authentication failed. Verify NVIDIA_API_KEY in backend environment variables.",
+            "AI authentication failed. Check NVIDIA_API_KEY (your AI key) in the backend environment.",
         ) from exc
     except RateLimitError as exc:
         raise AIClientError(

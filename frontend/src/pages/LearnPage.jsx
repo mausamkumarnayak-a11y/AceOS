@@ -14,10 +14,10 @@ const TRACKED_ERROR_TYPES = [
 ]
 
 const LEARNING_TABS = [
-  { id: 'concept', label: 'Concept tutor' },
-  { id: 'flashcards', label: 'Flashcards' },
-  { id: 'quiz', label: 'Quiz' },
-  { id: 'notes', label: 'Short notes' },
+  { id: 'concept', label: 'Concept tutor', output: null },
+  { id: 'flashcards', label: 'Flashcards', output: 'flashcards' },
+  { id: 'quiz', label: 'Quiz', output: 'quiz' },
+  { id: 'notes', label: 'Short notes', output: 'short_notes' },
 ]
 
 const EXPLAIN_MODES = [
@@ -473,7 +473,13 @@ export function LearnPage() {
       {/* Mode tabs + concept search */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          {LEARNING_TABS.map((tab) => (
+          {LEARNING_TABS.filter(
+            (tab) =>
+              !tab.output ||
+              mode !== 'live' ||
+              !(session.selectedOutputs || []).length ||
+              session.selectedOutputs.includes(tab.output)
+          ).map((tab) => (
             <button
               key={tab.id}
               type="button"

@@ -7,6 +7,7 @@ from ..config import Settings, get_settings
 from ..db import get_db
 from ..models import StudySession, VivaAnswer, VivaSession
 from ..schemas import VivaEvaluateRequest, VivaQuestionRequest, VivaSessionResponse
+from ..services.ai_client import AIClientError
 from ..services.viva_service import (
     evaluate_viva_answer,
     get_or_create_viva_session,
@@ -36,15 +37,21 @@ def get_or_start_viva(
 ) -> VivaSessionResponse:
     """Start or resume a VivaSession with generated topic-specific questions."""
     session = get_owned_session(db, payload.session_id, device_id)
-    viva = get_or_create_viva_session(
-        db=db,
-        session=session,
-        topic=payload.topic,
-        difficulty=payload.difficulty,
-        count=payload.count,
-        reset=payload.reset,
-        settings=settings,
-    )
+    try:
+        viva = get_or_create_viva_session(
+            db=db,
+            session=session,
+            topic=payload.topic,
+            difficulty=payload.difficulty,
+            count=payload.count,
+            reset=payload.reset,
+            settings=settings,
+        )
+    except AIClientError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="The AI tutor could not write viva questions right now. Please try again in a moment.",
+        ) from exc
     answers = (
         db.query(VivaAnswer)
         .filter(VivaAnswer.viva_session_id == viva.id)

@@ -123,3 +123,21 @@ def test_quiz_is_not_filler_when_ai_is_down_for_a_guide_topic(tmp_path, monkeypa
             assert r.status_code == 503
     finally:
         engine.dispose()
+
+
+def test_ai_status_endpoint_reports_failure_reason(tmp_path):
+    client, engine = _build_client(tmp_path, nvidia_api_key="")
+    try:
+        with client:
+            body = client.get("/api/ai/status").json()
+            assert body["ok"] is False
+            assert body["code"] == "missing_credentials"
+            assert "nvapi" not in str(body).lower()
+    finally:
+        engine.dispose()
+
+
+def test_json_parser_accepts_prose_wrapped_json():
+    from app.services.ai_client import _parse_json_object
+
+    assert _parse_json_object('Sure! Here you go: {"a": 1} Hope that helps.') == {"a": 1}

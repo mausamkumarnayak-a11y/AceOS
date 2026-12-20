@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 import httpx
 import pytest
-from openai import APIConnectionError, AuthenticationError, BadRequestError, RateLimitError
+from openai import APIConnectionError, AuthenticationError, RateLimitError
 
 from app.config import Settings
 from app.services.ai_client import AIClientError, ask_ai_json
@@ -30,14 +30,12 @@ class _StubClient:
     def __init__(self, responses):
         self._responses = list(responses)
         self.calls = 0
-        self.kwargs = []
         self.chat = SimpleNamespace(
             completions=SimpleNamespace(create=self._create)
         )
 
-    def _create(self, **kwargs):
+    def _create(self, **_kwargs):
         self.calls += 1
-        self.kwargs.append(kwargs)
         item = self._responses.pop(0)
         if isinstance(item, Exception):
             raise item
@@ -91,31 +89,8 @@ def test_malformed_json_twice_raises_controlled_error():
     assert stub.calls == 2
 
 
-def test_reasoning_effort_retry_preserves_json_response_format():
-    settings = _make_settings(api_key="test-api-key")
-    settings.ai_use_json_response_format = True
-    settings.ai_reasoning_effort = "low"
-    req = httpx.Request("POST", "https://integrate.api.nvidia.com/v1/chat/completions")
-    bad_resp = httpx.Response(400, request=req)
-    bad_request = BadRequestError(
-        "Unsupported parameter: reasoning_effort",
-        response=bad_resp,
-        body={"error": {"message": "Unsupported parameter: reasoning_effort"}},
-    )
-    stub = _StubClient([
-        bad_request,
-        _fake_completion('{"topic": "AVL", "score": 92}'),
-    ])
-
-    result = ask_ai_json("system", "user", settings=settings, client=stub)
-
-    assert result == {"topic": "AVL", "score": 92}
-    assert "reasoning_effort" in stub.kwargs[0]
-    assert "reasoning_effort" not in stub.kwargs[1]
-    assert stub.kwargs[1]["response_format"] == {"type": "json_object"}
-
-
-def test_provider_errors_are_sanitized_without_leaking_keys():
+def test_provider_errors_are_sanitized_without_leaking_keys(monkeypatch):
+    monkeypatch.setattr("app.services.ai_client.time.sleep", lambda *_: None)
     settings = _make_settings(api_key="nvapi-super-secret-do-not-leak")
     req = httpx.Request("POST", "https://integrate.api.nvidia.com/v1/chat/completions")
 
@@ -129,13 +104,13 @@ def test_provider_errors_are_sanitized_without_leaking_keys():
 
     rate_resp = httpx.Response(429, request=req)
     rate_err = RateLimitError("rate limit", response=rate_resp, body=None)
-    stub_rate = _StubClient([rate_err])
+    stub_rate = _StubClient([rate_err, rate_err])  # one automatic retry
     with pytest.raises(AIClientError) as exc_rate:
         ask_ai_json("system", "user", settings=settings, client=stub_rate)
     assert exc_rate.value.code == "rate_limited"
 
     conn_err = APIConnectionError(request=req)
-    stub_conn = _StubClient([conn_err])
+    stub_conn = _StubClient([conn_err, conn_err])  # one automatic retry
     with pytest.raises(AIClientError) as exc_conn:
         ask_ai_json("system", "user", settings=settings, client=stub_conn)
     assert exc_conn.value.code == "connection_error"

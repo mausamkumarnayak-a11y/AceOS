@@ -46,9 +46,10 @@ def _generate_viva_questions(
 
     questions: list[dict] = []
     seen_prompts: set[str] = set()
+    guide_mode = bundle.source_mode == "ai_guide"
 
     # 1. Include predicted questions from Phase 3 ResearchReport first (when relevant)
-    if latest_report and latest_report.predicted_questions_json:
+    if not guide_mode and latest_report and latest_report.predicted_questions_json:
         for pq in latest_report.predicted_questions_json:
             if len(questions) >= count:
                 break
@@ -83,7 +84,9 @@ def _generate_viva_questions(
         )
         needed = count - len(questions)
         sys_prompt = (
-            "Generate non-repeating oral viva exam questions testing subject concepts, definitions, and reasoning strictly from <evidence>. "
+            "Act like a friendly examiner. Generate non-repeating oral viva questions that test understanding of the "
+            "subject itself (definitions, why/how, examples, comparisons) using <evidence>. "
+            "Each question must stand alone and make sense without the evidence: never mention 'Unit', 'the study guide' or page numbers. "
             "Never ask about authors, creators, channels, or document metadata. "
             f"Difficulty: {difficulty}. "
             "Return JSON: {questions: [{topic, question, modelAnswer, expectedKeywords: [strings], chunk_id}]}. "
@@ -99,6 +102,8 @@ def _generate_viva_questions(
                 if not q_text or q_text.lower() in seen_prompts:
                     continue
                 ev = verify_citation_against_db(db, session.id, str(item.get("chunk_id", "")))
+                if not ev and guide_mode:
+                    ev = hits[0]  # the study guide is the only source; cite it
                 if not ev:
                     continue
                 seen_prompts.add(q_text.lower())
@@ -120,6 +125,10 @@ def _generate_viva_questions(
                 )
         except AIClientError:
             pass
+
+    if guide_mode and len(questions) < count:
+        # No template questions for AI-written study guides: better to ask the user to retry.
+        raise AIClientError("unavailable", "The AI tutor could not write viva questions.")
 
     # 3. Deterministic chunk fallback to reach requested count without repeats
     for ev in hits:

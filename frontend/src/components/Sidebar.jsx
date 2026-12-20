@@ -28,15 +28,15 @@ const NAV_GROUPS = [
     label: 'LEARN',
     items: [
       { to: '/learn', label: 'Learn', icon: BookOpen },
-      { to: '/plan', label: 'Study plan', icon: Calendar },
-      { to: '/viva', label: 'Voice viva', icon: Mic },
+      { to: '/plan', label: 'Study plan', icon: Calendar, output: 'study_plan' },
+      { to: '/viva', label: 'Voice viva', icon: Mic, output: 'voice_viva' },
       { to: '/progress', label: 'Progress', icon: BarChart2 },
     ],
   },
 ]
 
 export function Sidebar({ isOpen, isDesktop, onClose, onOpenSampleModal }) {
-  const { session, studyPlan } = useAce()
+  const { mode, session, studyPlan } = useAce()
   const closeBtnRef = useRef(null)
 
   // Move focus into the drawer when opened on mobile/tablet
@@ -70,7 +70,15 @@ export function Sidebar({ isOpen, isDesktop, onClose, onOpenSampleModal }) {
               {group.label}
             </p>
             <ul className="space-y-1">
-              {group.items.map((item) => {
+              {group.items
+                .filter(
+                  (item) =>
+                    !item.output ||
+                    mode !== 'live' ||
+                    !(session.selectedOutputs || []).length ||
+                    session.selectedOutputs.includes(item.output)
+                )
+                .map((item) => {
                 const Icon = item.icon
                 return (
                   <li key={item.to}>
